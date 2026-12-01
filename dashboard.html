@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>MAVERA | پنل مدیریت</title>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+<style>
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: Tahoma, Arial, sans-serif;
+  background: #f1f5f9;
+  color: #183b45;
+}
+
+header {
+  background: #123d46;
+  color: white;
+  padding: 22px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.logo {
+  color: #dfc47b;
+  font-size: 26px;
+  font-weight: bold;
+  letter-spacing: 3px;
+}
+
+button {
+  cursor: pointer;
+  font-family: inherit;
+  border: none;
+  border-radius: 8px;
+  padding: 12px 20px;
+}
+
+.logout {
+  background: #b83d3d;
+  color: white;
+}
+
+main {
+  max-width: 1250px;
+  margin: auto;
+  padding: 30px;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(210px,1fr));
+  gap: 20px;
+  margin: 25px 0;
+}
+
+.card {
+  background: white;
+  border-radius: 12px;
+  padding: 25px;
+  box-shadow: 0 3px 12px #0000000c;
+  border-top: 4px solid #176775;
+}
+
+.value {
+  font-size: 28px;
+  font-weight: bold;
+  margin-top: 18px;
+}
+
+.menu {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(210px,1fr));
+  gap: 15px;
+}
+
+.menu button {
+  background: #176775;
+  color: white;
+  padding: 24px;
+  font-size: 16px;
+}
+
+.menu button:disabled {
+  opacity: .65;
+  cursor: default;
+}
+
+#status {
+  text-align: center;
+  padding: 35px;
+}
+
+footer {
+  text-align: center;
+  padding: 30px;
+  color: #64748b;
+}
+</style>
+</head>
+
+<body>
+
+<div id="status">در حال بررسی ورود کاربر...</div>
+
+<div id="panel" hidden>
+
+<header>
+  <div class="logo">MAVERA</div>
+  <button class="logout" id="logout">خروج از سیستم</button>
+</header>
+
+<main>
+
+<h2>پنل مدیریت شرکت ماورا</h2>
+
+<p id="userInfo"></p>
+
+<div class="cards" id="adminCards" hidden style="display:none">
+
+  <div class="card">
+    موجودی انبار
+    <div class="value">— m³</div>
+  </div>
+
+  <div class="card">
+    ارزش موجودی
+    <div class="value">— $</div>
+  </div>
+
+  <div class="card">
+    مجموع خرید
+    <div class="value">— $</div>
+  </div>
+
+  <div class="card">
+    مجموع فروش
+    <div class="value">— $</div>
+  </div>
+
+</div>
+
+<h3>بخش‌های سیستم مدیریت</h3>
+
+<div class="menu" id="adminMenu" hidden style="display:none">
+  <button disabled>📦 مدیریت انبار</button>
+  <button disabled>🪵 مدیریت بندیل‌ها</button>
+  <button disabled>🚛 ثبت خرید و ورود بار</button>
+  <button disabled>💵 ثبت فروش و خروج بار</button>
+  <button disabled>🏭 تأمین‌کنندگان</button>
+  <button disabled>📊 گزارش‌های مالی</button>
+  <button disabled>👤 مدیریت کارکنان</button>
+</div>
+
+<div class="menu">
+  <button disabled>👥 مدیریت مشتریان</button>
+</div>
+
+<p>نسخه اولیه — بخش‌های عملیاتی در حال راه‌اندازی هستند.</p>
+
+</main>
+
+<footer>
+MAVERA TİCARET LİMİTED ŞİRKETİ
+</footer>
+
+</div>
+
+<script>
+
+const db = window.supabase.createClient(
+  "https://jwfcdzccufijjgwdacuj.supabase.co",
+  "sb_publishable_hm1y20Qec3sXsSLbsHJFmQ_oj7oLIfk"
+);
+
+const statusBox = document.getElementById("status");
+const panel = document.getElementById("panel");
+
+async function checkUser() {
+
+  try {
+
+    const { data, error } = await db.auth.getUser();
+
+    if (error || !data.user) {
+      window.location.replace("login.html");
+      return;
+    }
+
+    const active = await db.rpc("is_active_user");
+
+    if (active.error || active.data !== true) {
+      await db.auth.signOut();
+      statusBox.textContent = "حساب کاربری فعال نیست یا دسترسی تأیید نشد.";
+      return;
+    }
+
+    const admin = await db.rpc("is_admin");
+
+    if (admin.error) {
+      statusBox.textContent = "خطا در بررسی سطح دسترسی.";
+      return;
+    }
+
+    document.getElementById("userInfo").textContent =
+      data.user.email + " | " +
+      (admin.data === true ? "مدیر سیستم" : "کارمند");
+
+    if (admin.data === true) {
+      document.getElementById("adminCards").hidden = false;
+      document.getElementById("adminCards").style.display = "grid";
+
+      document.getElementById("adminMenu").hidden = false;
+      document.getElementById("adminMenu").style.display = "grid";
+    }
+
+    statusBox.hidden = true;
+    panel.hidden = false;
+
+  } catch (err) {
+    statusBox.textContent = "خطا در اتصال به سیستم.";
+  }
+}
+
+document.getElementById("logout").onclick = async function() {
+
+  const { error } = await db.auth.signOut();
+
+  if (error) {
+    alert("خروج انجام نشد. دوباره تلاش کنید.");
+    return;
+  }
+
+  window.location.replace("login.html");
+};
+
+checkUser();
+
+</script>
+
+</body>
+</html>
