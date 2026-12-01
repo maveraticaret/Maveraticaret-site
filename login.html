@@ -1,0 +1,163 @@
+
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ورود کارکنان | MAVERA</title>
+
+<style>
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  font-family: Tahoma, Arial, sans-serif;
+  background: #102c26;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.login-box {
+  background: white;
+  padding: 35px;
+  border-radius: 16px;
+  width: 90%;
+  max-width: 400px;
+  text-align: center;
+  box-shadow: 0 15px 50px #0004;
+}
+h1 {
+  color: #174c3c;
+  letter-spacing: 3px;
+}
+h2 {
+  font-size: 20px;
+  color: #333;
+}
+input {
+  width: 100%;
+  padding: 14px;
+  margin: 10px 0;
+  border: 1px solid #ccc;
+  border-radius: 8px;
+  font-size: 15px;
+  direction: ltr;
+}
+button {
+  width: 100%;
+  padding: 14px;
+  background: #174c3c;
+  color: white;
+  border: none;
+  border-radius: 8px;
+  font-size: 16px;
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.6;
+}
+#message {
+  font-size: 14px;
+  color: #b42318;
+}
+a {
+  color: #174c3c;
+  text-decoration: none;
+  font-size: 13px;
+}
+</style>
+</head>
+
+<body>
+
+<div class="login-box">
+
+<h1>MAVERA</h1>
+<p>TRADING</p>
+
+<h2>ورود به سیستم مدیریت</h2>
+<p>ویژه مدیر و کارکنان شرکت</p>
+
+<form id="loginForm">
+
+<input type="email" id="email"
+placeholder="ایمیل کاربر"
+autocomplete="username" required>
+
+<input type="password" id="password"
+placeholder="رمز عبور"
+autocomplete="current-password" required>
+
+<button type="submit" id="loginButton">
+ورود به سیستم
+</button>
+
+</form>
+
+<p id="message" role="status"></p>
+
+<a href="index.html">
+بازگشت به سایت اصلی
+</a>
+
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+<script>
+const db = window.supabase.createClient(
+  "https://jwfcdzccufijjgwdacuj.supabase.co",
+  "sb_publishable_hm1y20Qec3sXsSLbsHJFmQ_oj7oLIfk"
+);
+
+document.getElementById("loginForm")
+.addEventListener("submit", async function(e) {
+
+  e.preventDefault();
+
+  const email =
+    document.getElementById("email").value.trim();
+
+  const password =
+    document.getElementById("password").value;
+
+  const message =
+    document.getElementById("message");
+
+  const button =
+    document.getElementById("loginButton");
+
+  button.disabled = true;
+  message.textContent = "در حال بررسی...";
+
+  try {
+    const { error } =
+      await db.auth.signInWithPassword({
+        email: email,
+        password: password
+      });
+
+    if (error) {
+      message.textContent =
+        "ایمیل یا رمز عبور نامعتبر است.";
+      return;
+    }
+
+    message.style.color = "green";
+    message.textContent =
+      "ورود موفق بود.";
+
+  } catch (error) {
+    message.textContent =
+      "خطا در اتصال به سیستم.";
+  } finally {
+    button.disabled = false;
+  }
+
+});
+</script>
+
+</body>
+</html>
