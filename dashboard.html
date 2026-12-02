@@ -246,5 +246,122 @@ checkUser();
 
 </script>
 
+  <script>
+const inventoryButton = document.createElement("button");
+inventoryButton.textContent = "📦 مدیریت انبار";
+inventoryButton.style.cssText =
+  "background:#176775;color:white;padding:24px;font-size:16px;width:100%;margin:15px 0";
+
+const inventoryBox = document.createElement("section");
+inventoryBox.hidden = true;
+inventoryBox.style.cssText =
+  "background:white;padding:20px;border-radius:12px;overflow:auto;margin-top:20px";
+
+const mainPanel = document.querySelector("main");
+
+mainPanel.appendChild(inventoryButton);
+mainPanel.appendChild(inventoryBox);
+
+document.querySelectorAll("#adminMenu button").forEach(btn => {
+  if (btn.textContent.includes("مدیریت انبار")) {
+    btn.remove();
+  }
+});
+
+inventoryButton.onclick = async function () {
+  inventoryBox.hidden = false;
+  inventoryBox.textContent = "در حال دریافت موجودی انبار...";
+  inventoryButton.disabled = true;
+
+  try {
+    const { data, error } = await db.rpc("staff_inventory");
+
+    if (error) throw error;
+
+    const rows = (data || []).filter(
+      row => row.status === "موجود"
+    );
+
+    const total = rows.reduce(
+      (sum, row) => sum + Number(row.volume_m3 || 0), 0
+    );
+
+    inventoryBox.replaceChildren();
+
+    const heading = document.createElement("h3");
+    heading.textContent = "موجودی واقعی انبار";
+    inventoryBox.appendChild(heading);
+
+    const summary = document.createElement("p");
+    summary.textContent =
+      "تعداد بندیل: " + rows.length +
+      " | حجم موجودی: " + total.toFixed(3) + " m³";
+
+    inventoryBox.appendChild(summary);
+
+    const stockValue = document.querySelector(
+      "#adminCards .value"
+    );
+
+    if (stockValue) {
+      stockValue.textContent = total.toFixed(3) + " m³";
+    }
+
+    if (!rows.length) {
+      const empty = document.createElement("p");
+      empty.textContent = "در حال حاضر بندیل موجودی ثبت نشده است.";
+      inventoryBox.appendChild(empty);
+      return;
+    }
+
+    const columns = [
+      ["bundle_number", "شماره بندیل"],
+      ["wood_type", "نوع چوب"],
+      ["thickness_mm", "ضخامت"],
+      ["width_mm", "عرض"],
+      ["length_mm", "طول"],
+      ["grade", "درجه"],
+      ["quantity", "تعداد"],
+      ["volume_m3", "حجم m³"],
+      ["country_of_origin", "کشور مبدأ"],
+      ["entry_date", "تاریخ ورود"],
+      ["status", "وضعیت"]
+    ];
+
+    const table = document.createElement("table");
+    table.style.cssText =
+      "width:100%;border-collapse:collapse;white-space:nowrap";
+
+    const header = table.insertRow();
+
+    columns.forEach(([key, label]) => {
+      const th = document.createElement("th");
+      th.textContent = label;
+      th.style.cssText =
+        "background:#176775;color:white;padding:12px";
+      header.appendChild(th);
+    });
+
+    rows.forEach(row => {
+      const tr = table.insertRow();
+
+      columns.forEach(([key]) => {
+        const td = tr.insertCell();
+        td.textContent = row[key] ?? "—";
+        td.style.cssText =
+          "padding:12px;border-bottom:1px solid #ddd;text-align:center";
+      });
+    });
+
+    inventoryBox.appendChild(table);
+
+  } catch (err) {
+    inventoryBox.textContent =
+      "خطا در دریافت موجودی: " + err.message;
+  } finally {
+    inventoryButton.disabled = false;
+  }
+};
+</script>
 </body>
 </html>
