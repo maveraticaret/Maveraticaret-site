@@ -3427,5 +3427,999 @@ inventoryButton.onclick = async function () {
 
 })();
 </script>
+<script>
+(() => {
+
+  const menu = document.querySelector(
+    "main > .menu:not(#adminMenu)"
+  );
+
+  const btn = document.createElement("button");
+
+  btn.textContent = "💳 مدیریت چک‌های دریافتی";
+
+  menu.appendChild(btn);
+
+  const box = document.createElement("section");
+
+  box.hidden = true;
+
+  box.style.cssText =
+    "background:white;padding:25px;border-radius:12px;margin-top:20px;overflow:auto";
+
+  document.querySelector("main").appendChild(box);
+
+  box.innerHTML = `
+    <h2>مدیریت چک‌های دریافتی MAVERA</h2>
+
+    <div id="checkSummary" class="cards" hidden></div>
+
+    <h3>ثبت چک دریافتی</h3>
+
+    <form id="checkForm"
+      style="display:grid;gap:12px;max-width:650px">
+
+      <label>نام مشتری *</label>
+      <select name="customer_id" required></select>
+
+      <label>شماره فاکتور فروش *</label>
+      <select name="sale_id" required></select>
+
+      <label>شماره چک *</label>
+      <input name="check_number" required>
+
+      <label>شناسه صیادی (۱۶ رقم)</label>
+      <input name="sayad_id"
+        inputmode="numeric"
+        pattern="[0-9]{16}"
+        maxlength="16">
+
+      <label>نام بانک *</label>
+      <input name="bank_name" required>
+
+      <label>نام صاحب حساب / صادرکننده چک *</label>
+      <input name="account_holder" required>
+
+      <label>مبلغ چک به ریال *</label>
+      <input name="amount_irr"
+        type="text"
+        inputmode="numeric"
+        pattern="[0-9]{1,20}"
+        required>
+
+      <label>تاریخ دریافت *</label>
+      <input name="received_date"
+        type="date" required>
+
+      <label>تاریخ سررسید *</label>
+      <input name="due_date"
+        type="date" required>
+
+      <label>توضیحات</label>
+      <textarea name="notes" rows="3"></textarea>
+
+      <div id="checkAdminFields" hidden>
+
+        <label>وضعیت چک</label>
+
+        <select name="status">
+          <option value="pending">در انتظار وصول</option>
+          <option value="collected">وصول شده</option>
+          <option value="returned">برگشت خورده</option>
+          <option value="transferred">واگذار شده</option>
+        </select>
+
+        <div id="checkStatusFields" hidden>
+
+          <label>تاریخ عملیات</label>
+          <input name="action_date" type="date">
+
+          <div id="checkRecipient" hidden>
+
+            <label>نام دریافت‌کننده چک واگذارشده</label>
+            <input name="transferred_to">
+
+          </div>
+
+        </div>
+
+      </div>
+
+      <button type="submit"
+        style="background:#176775;color:white">
+        ثبت چک دریافتی
+      </button>
+
+      <button type="button"
+        id="cancelCheckEdit" hidden>
+        انصراف از ویرایش
+      </button>
+
+    </form>
+
+    <p id="checkMessage" role="status"></p>
+
+    <hr>
+
+    <h3>لیست چک‌های دریافتی</h3>
+
+    <div style="display:grid;gap:12px;max-width:650px">
+
+      <input id="checkSearch"
+        placeholder="جستجوی مشتری، بانک، شماره چک یا شناسه صیادی">
+
+      <select id="checkFilter">
+
+        <option value="">همه چک‌ها</option>
+        <option value="pending">در انتظار وصول</option>
+        <option value="near">سررسید تا ۷ روز آینده</option>
+        <option value="overdue">سررسید گذشته</option>
+        <option value="collected">وصول شده</option>
+        <option value="returned">برگشت خورده</option>
+        <option value="transferred">واگذار شده</option>
+
+      </select>
+
+      <button id="refreshChecks"
+        style="background:#176775;color:white">
+        به‌روزرسانی لیست
+      </button>
+
+    </div>
+
+    <p id="checkCount"></p>
+
+    <div id="checkList"
+      style="overflow:auto"></div>
+  `;
+
+  const get = id => box.querySelector("#" + id);
+
+  const form = get("checkForm");
+  const message = get("checkMessage");
+  const summary = get("checkSummary");
+  const list = get("checkList");
+
+  const save = form.querySelector('[type="submit"]');
+
+  let isAdmin = false;
+  let editingId = null;
+  let customers = [];
+  let sales = [];
+  let checks = [];
+  let profiles = new Map();
+
+  const statusNames = {
+    pending:"در انتظار وصول",
+    collected:"وصول شده",
+    returned:"برگشت خورده",
+    transferred:"واگذار شده"
+  };
+
+  box.querySelectorAll("input,select,textarea")
+    .forEach(el => {
+
+      el.style.cssText =
+        "padding:12px;border:1px solid #cbd5e1;border-radius:7px;font:inherit;width:100%;box-sizing:border-box";
+
+    });
+
+  function today() {
+
+    const parts = new Intl.DateTimeFormat(
+      "en-GB",
+      {
+        timeZone:"Europe/Istanbul",
+        year:"numeric",
+        month:"2-digit",
+        day:"2-digit"
+      }
+    ).formatToParts(new Date());
+
+    const value = type =>
+      parts.find(p => p.type === type).value;
+
+    return value("year") + "-" +
+      value("month") + "-" +
+      value("day");
+  }
+
+  function money(value) {
+
+    return BigInt(value || 0)
+      .toLocaleString("en-US") + " ریال";
+  }
+
+  function customerName(id) {
+
+    const row = customers.find(
+      c => String(c.id) === String(id)
+    );
+
+    return row ? row.name : "—";
+  }
+
+  function invoiceNumber(id) {
+
+    const row = sales.find(
+      s => String(s.id) === String(id)
+    );
+
+    return row ? row.invoice_number : "—";
+  }
+
+  async function checkAccess() {
+
+    const active = await db.rpc("is_active_user");
+
+    if (active.error || active.data !== true) {
+
+      throw new Error("دسترسی مجاز نیست.");
+    }
+
+    const admin = await db.rpc("is_admin");
+
+    if (admin.error) throw admin.error;
+
+    isAdmin = admin.data === true;
+
+    summary.hidden = !isAdmin;
+
+    if (!isAdmin) summary.replaceChildren();
+
+    return isAdmin;
+  }
+
+  async function readAll(table,columns,order) {
+
+    const rows = [];
+
+    const size = 500;
+
+    for (let start = 0; ; start += size) {
+
+      const {data,error} = await db
+        .from(table)
+        .select(columns)
+        .order(order)
+        .order("id")
+        .range(start,start + size - 1);
+
+      if (error) throw error;
+
+      rows.push(...data);
+
+      if (data.length < size) break;
+    }
+
+    return rows;
+  }
+
+  function updateInvoices(preferred = "") {
+
+    const customerId =
+      form.elements.customer_id.value;
+
+    const select = form.elements.sale_id;
+
+    select.replaceChildren(
+      new Option("انتخاب فاکتور فروش","")
+    );
+
+    sales.filter(
+      row => String(row.customer_id) === customerId
+    ).forEach(row => {
+
+      select.add(new Option(
+        row.invoice_number + " | " + row.sale_date,
+        row.id
+      ));
+
+    });
+
+    select.value = preferred;
+  }
+
+  async function loadReferences() {
+
+    customers = await readAll(
+      "customers","id,name,company","name"
+    );
+
+    sales = await readAll(
+      "sales","id,invoice_number,customer_id,sale_date",
+      "sale_date"
+    );
+
+    const select = form.elements.customer_id;
+
+    const previous = select.value;
+
+    const previousSale =
+      form.elements.sale_id.value;
+
+    select.replaceChildren(
+      new Option("انتخاب مشتری","")
+    );
+
+    customers.forEach(row => {
+
+      select.add(new Option(
+        row.name +
+        (row.company ? " - " + row.company : ""),
+        row.id
+      ));
+
+    });
+
+    select.value = previous;
+
+    updateInvoices(previousSale);
+
+    profiles = new Map();
+
+    if (isAdmin) {
+
+      const rows = await readAll(
+        "profiles","id,username,full_name","username"
+      );
+
+      rows.forEach(row => {
+
+        profiles.set(
+          String(row.id),
+          row.full_name || row.username
+        );
+
+      });
+    }
+  }
+
+  function daysRemaining(row) {
+
+    return Math.round(
+      (
+        Date.parse(row.due_date + "T00:00:00Z") -
+        Date.parse(today() + "T00:00:00Z")
+      ) / 86400000
+    );
+  }
+
+  function displayStatus(row) {
+
+    if (row.status !== "pending") {
+
+      return statusNames[row.status] || row.status;
+    }
+
+    const days = daysRemaining(row);
+
+    if (days < 0) {
+
+      return "سررسید گذشته";
+    }
+
+    if (days === 0) {
+
+      return "سررسید امروز";
+    }
+
+    if (days <= 7) {
+
+      return "سررسید تا " + days + " روز دیگر";
+    }
+
+    return "در انتظار وصول";
+  }
+
+  function updateStatusFields() {
+
+    const status = form.elements.status.value;
+
+    const show =
+      isAdmin && editingId !== null;
+
+    get("checkAdminFields").hidden = !show;
+
+    get("checkStatusFields").hidden =
+      !show || status === "pending";
+
+    get("checkRecipient").hidden =
+      !show || status !== "transferred";
+
+    form.elements.action_date.required =
+      show && status !== "pending";
+
+    form.elements.transferred_to.required =
+      show && status === "transferred";
+  }
+
+  function resetForm() {
+
+    editingId = null;
+
+    form.reset();
+
+    form.elements.received_date.value = today();
+
+    form.elements.action_date.value = today();
+
+    form.elements.status.value = "pending";
+
+    save.textContent = "ثبت چک دریافتی";
+
+    get("cancelCheckEdit").hidden = true;
+
+    updateInvoices();
+
+    updateStatusFields();
+  }
+
+  function editCheck(row) {
+
+    if (!isAdmin) return;
+
+    editingId = row.id;
+
+    form.elements.customer_id.value =
+      row.customer_id;
+
+    updateInvoices(row.sale_id);
+
+    [
+      "check_number",
+      "sayad_id",
+      "bank_name",
+      "account_holder",
+      "amount_irr",
+      "received_date",
+      "due_date",
+      "notes",
+      "status",
+      "transferred_to"
+    ].forEach(key => {
+
+      form.elements[key].value = row[key] ?? "";
+
+    });
+
+    form.elements.action_date.value =
+      row.collected_date ||
+      row.returned_date ||
+      row.transferred_date ||
+      today();
+
+    save.textContent = "ذخیره تغییرات چک";
+
+    get("cancelCheckEdit").hidden = false;
+
+    updateStatusFields();
+
+    form.scrollIntoView({
+      behavior:"smooth"
+    });
+  }
+
+  function addCard(label,value) {
+
+    const card = document.createElement("div");
+
+    card.className = "card";
+
+    const name = document.createElement("div");
+
+    name.textContent = label;
+
+    const amount = document.createElement("div");
+
+    amount.className = "value";
+
+    amount.textContent = value;
+
+    card.append(name,amount);
+
+    summary.appendChild(card);
+  }
+
+  function renderSummary() {
+
+    summary.replaceChildren();
+
+    if (!isAdmin) return;
+
+    function sum(status) {
+
+      return checks.filter(
+        row => !status || row.status === status
+      ).reduce(
+        (total,row) =>
+          total + BigInt(row.amount_irr || 0),
+        0n
+      );
+    }
+
+    addCard(
+      "مجموع چک‌های دریافتی",
+      money(sum())
+    );
+
+    addCard(
+      "چک‌های وصول‌شده",
+      money(sum("collected"))
+    );
+
+    addCard(
+      "چک‌های در انتظار وصول",
+      money(sum("pending"))
+    );
+
+    addCard(
+      "چک‌های برگشتی",
+      money(sum("returned"))
+    );
+
+    addCard(
+      "چک‌های واگذارشده",
+      money(sum("transferred"))
+    );
+
+    addCard(
+      "تعداد چک‌های سررسید گذشته",
+      checks.filter(
+        row => row.status === "pending" &&
+          daysRemaining(row) < 0
+      ).length
+    );
+  }
+
+  function renderChecks() {
+
+    list.replaceChildren();
+
+    const search = get("checkSearch")
+      .value.trim().toLowerCase();
+
+    const filter = get("checkFilter").value;
+
+    const rows = checks.filter(row => {
+
+      const text = [
+        customerName(row.customer_id),
+        invoiceNumber(row.sale_id),
+        row.check_number,
+        row.sayad_id,
+        row.bank_name,
+        row.account_holder
+      ].join(" ").toLowerCase();
+
+      if (!text.includes(search)) return false;
+
+      if (filter === "near") {
+
+        return row.status === "pending" &&
+          daysRemaining(row) >= 0 &&
+          daysRemaining(row) <= 7;
+      }
+
+      if (filter === "overdue") {
+
+        return row.status === "pending" &&
+          daysRemaining(row) < 0;
+      }
+
+      return !filter || row.status === filter;
+    });
+
+    get("checkCount").textContent =
+      "تعداد چک‌ها: " + rows.length;
+
+    if (!rows.length) {
+
+      list.textContent =
+        "هیچ چکی یافت نشد.";
+
+      return;
+    }
+
+    const table = document.createElement("table");
+
+    table.style.cssText =
+      "width:100%;border-collapse:collapse;white-space:nowrap";
+
+    const head = table.insertRow();
+
+    const headers = [
+      "مشتری",
+      "فاکتور فروش",
+      "شماره چک",
+      "شناسه صیادی",
+      "بانک",
+      "صاحب حساب",
+      "مبلغ",
+      "تاریخ دریافت",
+      "تاریخ سررسید",
+      "وضعیت",
+      "تاریخ عملیات",
+      "واگذار شده به",
+      "توضیحات"
+    ];
+
+    if (isAdmin) {
+
+      headers.push("ثبت‌کننده","عملیات");
+    }
+
+    headers.forEach(label => {
+
+      const th = document.createElement("th");
+
+      th.textContent = label;
+
+      th.style.cssText =
+        "background:#176775;color:white;padding:12px";
+
+      head.appendChild(th);
+    });
+
+    rows.forEach(row => {
+
+      const tr = table.insertRow();
+
+      function cell(value) {
+
+        const td = tr.insertCell();
+
+        td.textContent = value ?? "—";
+
+        td.style.cssText =
+          "padding:12px;border-bottom:1px solid #ddd;text-align:center";
+
+        return td;
+      }
+
+      cell(customerName(row.customer_id));
+
+      cell(invoiceNumber(row.sale_id));
+
+      cell(row.check_number);
+
+      cell(row.sayad_id);
+
+      cell(row.bank_name);
+
+      cell(row.account_holder);
+
+      cell(money(row.amount_irr));
+
+      cell(row.received_date);
+
+      cell(row.due_date);
+
+      const status = cell(displayStatus(row));
+
+      status.style.fontWeight = "bold";
+
+      if (row.status === "pending") {
+
+        const days = daysRemaining(row);
+
+        if (days < 0) {
+
+          tr.style.background = "#fee2e2";
+
+          status.style.color = "#b91c1c";
+
+        } else if (days <= 7) {
+
+          tr.style.background = "#fef3c7";
+
+          status.style.color = "#92400e";
+        }
+
+      } else if (row.status === "collected") {
+
+        status.style.color = "#15803d";
+
+      } else if (row.status === "returned") {
+
+        status.style.color = "#b91c1c";
+
+      } else if (row.status === "transferred") {
+
+        status.style.color = "#1d4ed8";
+      }
+
+      cell(
+        row.collected_date ||
+        row.returned_date ||
+        row.transferred_date
+      );
+
+      cell(row.transferred_to);
+
+      cell(row.notes);
+
+      if (isAdmin) {
+
+        cell(
+          profiles.get(String(row.created_by)) ||
+          row.created_by
+        );
+
+        const action = cell("");
+
+        const edit = document.createElement("button");
+
+        edit.textContent = "ویرایش / تغییر وضعیت";
+
+        edit.style.cssText =
+          "background:#176775;color:white";
+
+        edit.onclick = () => editCheck(row);
+
+        action.appendChild(edit);
+      }
+
+    });
+
+    list.appendChild(table);
+  }
+
+  async function loadChecks() {
+
+    checks = await readAll(
+      "received_checks",
+      "id,customer_id,sale_id,check_number,sayad_id,bank_name,account_holder,amount_irr:amount_irr::text,received_date,due_date,status,collected_date,returned_date,transferred_date,transferred_to,notes,created_by,created_at",
+      "due_date"
+    );
+
+    renderSummary();
+
+    renderChecks();
+  }
+
+  form.elements.customer_id.onchange = () => {
+
+    updateInvoices();
+  };
+
+  form.elements.status.onchange =
+    updateStatusFields;
+
+  get("checkSearch").oninput = renderChecks;
+
+  get("checkFilter").onchange = renderChecks;
+
+  get("cancelCheckEdit").onclick = resetForm;
+
+  form.onsubmit = async event => {
+
+    event.preventDefault();
+
+    save.disabled = true;
+
+    message.style.color = "#183b45";
+
+    message.textContent =
+      "در حال ذخیره اطلاعات چک...";
+
+    try {
+
+      await checkAccess();
+
+      const currentId = editingId;
+
+      if (currentId && !isAdmin) {
+
+        throw new Error(
+          "ویرایش چک فقط برای مدیر مجاز است."
+        );
+      }
+
+      const f = form.elements;
+
+      const payload = {
+
+        customer_id:f.customer_id.value,
+
+        sale_id:f.sale_id.value,
+
+        check_number:f.check_number.value.trim(),
+
+        sayad_id:f.sayad_id.value.trim() || null,
+
+        bank_name:f.bank_name.value.trim(),
+
+        account_holder:
+          f.account_holder.value.trim(),
+
+        amount_irr:f.amount_irr.value,
+
+        received_date:f.received_date.value,
+
+        due_date:f.due_date.value,
+
+        notes:f.notes.value.trim() || null
+      };
+
+      if (BigInt(payload.amount_irr) <= 0n) {
+
+        throw new Error(
+          "مبلغ چک باید بیشتر از صفر باشد."
+        );
+      }
+
+      if (
+        !payload.check_number ||
+        !payload.bank_name ||
+        !payload.account_holder
+      ) {
+
+        throw new Error(
+          "اطلاعات ضروری چک را تکمیل کنید."
+        );
+      }
+
+      if (currentId) {
+
+        payload.status = f.status.value;
+
+        payload.collected_date =
+          payload.status === "collected"
+            ? f.action_date.value : null;
+
+        payload.returned_date =
+          payload.status === "returned"
+            ? f.action_date.value : null;
+
+        payload.transferred_date =
+          payload.status === "transferred"
+            ? f.action_date.value : null;
+
+        payload.transferred_to =
+          payload.status === "transferred"
+            ? f.transferred_to.value.trim() : null;
+
+        if (!confirm(
+          "ذخیره تغییرات چک را تأیید می‌کنید؟"
+        )) return;
+
+        const {error} = await db
+          .from("received_checks")
+          .update(payload)
+          .eq("id",currentId)
+          .select("id")
+          .single();
+
+        if (error) throw error;
+
+      } else {
+
+        payload.status = "pending";
+
+        const {error} = await db
+          .from("received_checks")
+          .insert(payload);
+
+        if (error) throw error;
+      }
+
+      resetForm();
+
+      message.style.color = "green";
+
+      message.textContent = currentId
+        ? "تغییرات چک ذخیره شد."
+        : "چک دریافتی با موفقیت ثبت شد.";
+
+      try {
+
+        await loadChecks();
+
+      } catch (err) {
+
+        message.textContent =
+          "اطلاعات ذخیره شد؛ خطا در به‌روزرسانی لیست.";
+      }
+
+    } catch (err) {
+
+      message.style.color = "red";
+
+      message.textContent =
+        err.code === "23505"
+          ? "شناسه صیادی تکراری است."
+          : "خطا: " + err.message;
+
+    } finally {
+
+      save.disabled = false;
+    }
+  };
+
+  async function refreshAll() {
+
+    save.disabled = true;
+
+    get("refreshChecks").disabled = true;
+
+    message.textContent =
+      "در حال دریافت اطلاعات چک‌ها...";
+
+    try {
+
+      await checkAccess();
+
+      if (!isAdmin && editingId) resetForm();
+
+      await loadReferences();
+
+      await loadChecks();
+
+      message.textContent = "";
+
+      save.disabled = false;
+
+    } catch (err) {
+
+      checks = [];
+
+      list.replaceChildren();
+
+      summary.replaceChildren();
+
+      message.style.color = "red";
+
+      message.textContent =
+        "خطا: " + err.message;
+
+    } finally {
+
+      get("refreshChecks").disabled = false;
+    }
+  }
+
+  get("refreshChecks").onclick = refreshAll;
+
+  btn.onclick = async () => {
+
+    try {
+
+      await checkAccess();
+
+      document.querySelectorAll("main > section")
+        .forEach(section => section.hidden = true);
+
+      box.hidden = false;
+
+      resetForm();
+
+      box.scrollIntoView({
+        behavior:"smooth"
+      });
+
+      await refreshAll();
+
+    } catch (err) {
+
+      alert("خطا: " + err.message);
+    }
+  };
+
+  const auditSelect =
+    document.getElementById("auditTable");
+
+  if (auditSelect) {
+
+    auditSelect.add(new Option(
+      "چک‌های دریافتی",
+      "received_checks"
+    ));
+  }
+
+  resetForm();
+
+})();
+</script>
 </body>
 </html>
