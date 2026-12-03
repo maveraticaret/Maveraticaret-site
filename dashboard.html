@@ -2525,5 +2525,361 @@ inventoryButton.onclick = async function () {
 
 })();
 </script>
+<script>
+(() => {
+
+  const btn = [...document.querySelectorAll("#adminMenu button")]
+    .find(b => b.textContent.includes("مدیریت کارکنان"));
+
+  if (!btn) return;
+
+  btn.disabled = false;
+
+  const box = document.createElement("section");
+
+  box.hidden = true;
+
+  box.style.cssText =
+    "background:white;padding:25px;border-radius:12px;margin-top:20px;overflow:auto";
+
+  document.querySelector("main").appendChild(box);
+
+  box.innerHTML = `
+    <h2>مدیریت کارکنان MAVERA</h2>
+
+    <div class="cards" id="staffSummary"></div>
+
+    <button id="refreshStaff"
+      style="background:#176775;color:white">
+      به‌روزرسانی لیست کارکنان
+    </button>
+
+    <p id="staffMessage" role="status"></p>
+
+    <hr>
+
+    <h3>حساب‌های کاربری</h3>
+
+    <div id="staffList"></div>
+  `;
+
+  const summary = box.querySelector("#staffSummary");
+  const message = box.querySelector("#staffMessage");
+  const list = box.querySelector("#staffList");
+  const refresh = box.querySelector("#refreshStaff");
+
+  let currentUserId = null;
+
+  async function checkAdmin() {
+
+    const user = await db.auth.getUser();
+
+    if (user.error || !user.data.user) {
+      throw new Error("ابتدا وارد سیستم شوید.");
+    }
+
+    currentUserId = user.data.user.id;
+
+    const active = await db.rpc("is_active_user");
+
+    if (active.error || active.data !== true) {
+      throw new Error("حساب کاربری فعال نیست.");
+    }
+
+    const {data,error} = await db.rpc("is_admin");
+
+    if (error || data !== true) {
+      throw new Error("دسترسی مدیر لازم است.");
+    }
+  }
+
+  function addCard(label,value) {
+
+    const card = document.createElement("div");
+
+    card.className = "card";
+
+    const name = document.createElement("div");
+
+    name.textContent = label;
+
+    const amount = document.createElement("div");
+
+    amount.className = "value";
+
+    amount.textContent = value;
+
+    card.append(name,amount);
+
+    summary.appendChild(card);
+  }
+
+  async function loadStaff() {
+
+    refresh.disabled = true;
+
+    message.textContent =
+      "در حال دریافت اطلاعات کارکنان...";
+
+    try {
+
+      await checkAdmin();
+
+      const {data,error} = await db
+        .from("profiles")
+        .select(
+          "id,username,full_name,role,active,created_at"
+        )
+        .order("username");
+
+      if (error) throw error;
+
+      const rows = data || [];
+
+      summary.replaceChildren();
+
+      addCard("تعداد کل کاربران",rows.length);
+
+      addCard(
+        "مدیران",
+        rows.filter(r => r.role === "admin").length
+      );
+
+      addCard(
+        "کارمندان",
+        rows.filter(r => r.role === "staff").length
+      );
+
+      addCard(
+        "حساب‌های فعال",
+        rows.filter(r => r.active === true).length
+      );
+
+      addCard(
+        "حساب‌های غیرفعال",
+        rows.filter(r => r.active === false).length
+      );
+
+      list.replaceChildren();
+
+      if (!rows.length) {
+
+        list.textContent =
+          "هیچ حساب کاربری ثبت نشده است.";
+
+        message.textContent = "";
+
+        return;
+      }
+
+      const table = document.createElement("table");
+
+      table.style.cssText =
+        "width:100%;border-collapse:collapse;white-space:nowrap";
+
+      const head = table.insertRow();
+
+      [
+        "نام کاربری",
+        "نام و نام خانوادگی",
+        "نقش کاربر",
+        "وضعیت حساب",
+        "تاریخ ایجاد",
+        "عملیات"
+      ].forEach(label => {
+
+        const th = document.createElement("th");
+
+        th.textContent = label;
+
+        th.style.cssText =
+          "background:#176775;color:white;padding:12px";
+
+        head.appendChild(th);
+      });
+
+      rows.forEach(row => {
+
+        const tr = table.insertRow();
+
+        function cell(value) {
+
+          const td = tr.insertCell();
+
+          td.textContent = value ?? "—";
+
+          td.style.cssText =
+            "padding:12px;border-bottom:1px solid #ddd;text-align:center";
+
+          return td;
+        }
+
+        cell(row.username);
+
+        cell(row.full_name);
+
+        const roleCell = cell("");
+
+        const role = document.createElement("select");
+
+        role.add(new Option("مدیر","admin"));
+        role.add(new Option("کارمند","staff"));
+
+        role.value = row.role;
+
+        role.style.cssText =
+          "padding:10px;border:1px solid #cbd5e1;border-radius:7px;font:inherit";
+
+        roleCell.appendChild(role);
+
+        const activeCell = cell("");
+
+        const active = document.createElement("select");
+
+        active.add(new Option("فعال","true"));
+        active.add(new Option("غیرفعال","false"));
+
+        active.value = String(row.active);
+
+        active.style.cssText =
+          "padding:10px;border:1px solid #cbd5e1;border-radius:7px;font:inherit";
+
+        activeCell.appendChild(active);
+
+        cell(
+          row.created_at
+            ? new Date(row.created_at)
+                .toLocaleDateString("fa-IR")
+            : "—"
+        );
+
+        const action = cell("");
+
+        const save = document.createElement("button");
+
+        save.textContent = "ذخیره تغییرات";
+
+        save.style.cssText =
+          "background:#176775;color:white";
+
+        action.appendChild(save);
+
+        if (row.id === currentUserId) {
+
+          role.disabled = true;
+          active.disabled = true;
+          save.disabled = true;
+
+          save.textContent = "حساب فعلی شما";
+
+          save.style.opacity = ".6";
+        }
+
+        save.onclick = async () => {
+
+          if (row.id === currentUserId) return;
+
+          if (!confirm(
+            "تغییر دسترسی حساب " +
+            row.username +
+            " را تأیید می‌کنید؟"
+          )) return;
+
+          save.disabled = true;
+
+          message.textContent =
+            "در حال ذخیره تغییرات...";
+
+          try {
+
+            await checkAdmin();
+
+            if (row.id === currentUserId) {
+              throw new Error(
+                "تغییر حساب فعلی مجاز نیست."
+              );
+            }
+
+            const {error} = await db
+              .from("profiles")
+              .update({
+                role: role.value,
+                active: active.value === "true"
+              })
+              .eq("id",row.id)
+              .select("id")
+              .single();
+
+            if (error) throw error;
+
+            await loadStaff();
+
+            message.style.color = "green";
+
+            message.textContent =
+              "تغییرات حساب کاربری ذخیره شد.";
+
+          } catch (err) {
+
+            message.style.color = "red";
+
+            message.textContent =
+              "خطا: " + err.message;
+
+          } finally {
+
+            save.disabled = false;
+          }
+        };
+
+      });
+
+      list.appendChild(table);
+
+      message.textContent = "";
+
+    } catch (err) {
+
+      summary.replaceChildren();
+      list.replaceChildren();
+
+      message.style.color = "red";
+
+      message.textContent =
+        "خطا: " + err.message;
+
+    } finally {
+
+      refresh.disabled = false;
+    }
+  }
+
+  btn.onclick = async () => {
+
+    try {
+
+      await checkAdmin();
+
+      document.querySelectorAll("main > section")
+        .forEach(section => section.hidden = true);
+
+      box.hidden = false;
+
+      box.scrollIntoView({
+        behavior:"smooth"
+      });
+
+      await loadStaff();
+
+    } catch (err) {
+
+      alert("خطا: " + err.message);
+    }
+  };
+
+  refresh.onclick = loadStaff;
+
+})();
+</script>
 </body>
 </html>
