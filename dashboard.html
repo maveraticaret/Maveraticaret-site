@@ -1263,5 +1263,359 @@ inventoryButton.onclick = async function () {
 
 })();
 </script>
+<script>
+(() => {
+
+  const btn = [...document.querySelectorAll("main .menu button")]
+    .find(b => b.textContent.includes("مدیریت مشتریان"));
+
+  if (!btn) return;
+
+  btn.disabled = false;
+
+  const box = document.createElement("section");
+
+  box.hidden = true;
+
+  box.style.cssText =
+    "background:white;padding:25px;border-radius:12px;margin-top:20px;overflow:auto";
+
+  document.querySelector("main").appendChild(box);
+
+  box.innerHTML = `
+    <h2>مدیریت مشتریان</h2>
+
+    <form style="display:grid;gap:12px;max-width:650px">
+
+      <label>نام مشتری *</label>
+      <input name="name" required>
+
+      <label>نام شرکت</label>
+      <input name="company">
+
+      <label>شماره تماس</label>
+      <input name="phone" type="tel" dir="ltr">
+
+      <label>آدرس</label>
+      <textarea name="address" rows="3"></textarea>
+
+      <label>توضیحات</label>
+      <textarea name="notes" rows="3"></textarea>
+
+      <button type="submit"
+        style="background:#176775;color:white">
+        ذخیره مشتری
+      </button>
+
+      <button type="button" id="customerReset">
+        فرم جدید
+      </button>
+
+    </form>
+
+    <p id="customerMessage" role="status"></p>
+
+    <hr>
+
+    <h3>لیست مشتریان</h3>
+
+    <input id="customerSearch"
+      placeholder="جستجوی نام، شرکت یا شماره تماس..."
+      style="margin-bottom:15px">
+
+    <div id="customerList"></div>
+  `;
+
+  box.querySelectorAll("input,textarea")
+    .forEach(el => {
+      el.style.cssText =
+        "padding:12px;border:1px solid #cbd5e1;border-radius:7px;font:inherit;width:100%;margin-bottom:8px";
+    });
+
+  const form = box.querySelector("form");
+  const message = box.querySelector("#customerMessage");
+  const list = box.querySelector("#customerList");
+  const search = box.querySelector("#customerSearch");
+  const save = form.querySelector('[type="submit"]');
+
+  let editId = null;
+  let isAdmin = false;
+  let customers = [];
+
+  const fields = [
+    ["name","نام مشتری"],
+    ["company","شرکت"],
+    ["phone","شماره تماس"],
+    ["address","آدرس"],
+    ["notes","توضیحات"]
+  ];
+
+  async function checkAccess() {
+
+    const active = await db.rpc("is_active_user");
+
+    if (active.error || active.data !== true) {
+      throw new Error("دسترسی مجاز نیست.");
+    }
+
+    const admin = await db.rpc("is_admin");
+
+    if (admin.error) throw admin.error;
+
+    isAdmin = admin.data === true;
+  }
+
+  function resetForm() {
+
+    editId = null;
+
+    form.reset();
+
+    save.textContent = "ذخیره مشتری";
+  }
+
+  box.querySelector("#customerReset").onclick =
+    resetForm;
+
+  function renderCustomers() {
+
+    const keyword = search.value.trim().toLowerCase();
+
+    const rows = customers.filter(row =>
+      [row.name,row.company,row.phone]
+        .some(value =>
+          String(value ?? "")
+            .toLowerCase()
+            .includes(keyword)
+        )
+    );
+
+    list.replaceChildren();
+
+    if (!rows.length) {
+
+      list.textContent =
+        "مشتری موردنظر یافت نشد.";
+
+      return;
+    }
+
+    const count = document.createElement("p");
+
+    count.textContent =
+      "تعداد مشتریان: " + rows.length;
+
+    list.appendChild(count);
+
+    const table = document.createElement("table");
+
+    table.style.cssText =
+      "width:100%;border-collapse:collapse;white-space:nowrap";
+
+    const head = table.insertRow();
+
+    const labels = fields.map(f => f[1]);
+
+    if (isAdmin) labels.push("عملیات");
+
+    labels.forEach(label => {
+
+      const th = document.createElement("th");
+
+      th.textContent = label;
+
+      th.style.cssText =
+        "background:#176775;color:white;padding:12px";
+
+      head.appendChild(th);
+    });
+
+    rows.forEach(row => {
+
+      const tr = table.insertRow();
+
+      fields.forEach(([key]) => {
+
+        const td = tr.insertCell();
+
+        td.textContent = row[key] ?? "—";
+
+        td.style.cssText =
+          "padding:12px;border-bottom:1px solid #ddd;text-align:center";
+      });
+
+      if (isAdmin) {
+
+        const td = tr.insertCell();
+
+        const edit = document.createElement("button");
+
+        edit.textContent = "ویرایش";
+
+        edit.style.cssText =
+          "background:#176775;color:white";
+
+        edit.onclick = () => {
+
+          editId = row.id;
+
+          fields.forEach(([key]) => {
+
+            form.elements[key].value =
+              row[key] ?? "";
+
+          });
+
+          save.textContent = "ذخیره تغییرات";
+
+          form.scrollIntoView({
+            behavior:"smooth"
+          });
+        };
+
+        td.appendChild(edit);
+      }
+    });
+
+    list.appendChild(table);
+  }
+
+  async function loadCustomers() {
+
+    list.textContent = "در حال دریافت مشتریان...";
+
+    const {data,error} = await db
+      .from("customers")
+      .select("id,name,company,phone,address,notes")
+      .order("name");
+
+    if (error) throw error;
+
+    customers = data || [];
+
+    renderCustomers();
+  }
+
+  search.oninput = renderCustomers;
+
+  form.onsubmit = async event => {
+
+    event.preventDefault();
+
+    save.disabled = true;
+
+    message.textContent = "در حال ذخیره...";
+
+    try {
+
+      await checkAccess();
+
+      const payload = {};
+
+      fields.forEach(([key]) => {
+
+        payload[key] =
+          form.elements[key].value.trim() || null;
+
+      });
+
+      if (!payload.name) {
+
+        throw new Error("نام مشتری الزامی است.");
+      }
+
+      let query;
+
+      if (editId !== null) {
+
+        if (!isAdmin) {
+
+          throw new Error(
+            "ویرایش فقط در اختیار مدیر است."
+          );
+        }
+
+        query = db.from("customers")
+          .update(payload)
+          .eq("id",editId)
+          .select("id")
+          .single();
+
+      } else {
+
+        query = db.from("customers")
+          .insert(payload);
+
+      }
+
+      const {error} = await query;
+
+      if (error) throw error;
+
+      resetForm();
+
+      search.value = "";
+
+      message.style.color = "green";
+
+      message.textContent =
+        "اطلاعات مشتری با موفقیت ذخیره شد.";
+
+      try {
+
+        await loadCustomers();
+
+      } catch (err) {
+
+        list.textContent =
+          "اطلاعات ذخیره شد؛ خطا در به‌روزرسانی لیست.";
+      }
+
+    } catch (err) {
+
+      message.style.color = "red";
+
+      message.textContent =
+        "خطا: " + err.message;
+
+    } finally {
+
+      save.disabled = false;
+
+    }
+  };
+
+  btn.onclick = async () => {
+
+    try {
+
+      await checkAccess();
+
+      document.querySelectorAll("main > section")
+        .forEach(section => section.hidden = true);
+
+      box.hidden = false;
+
+      resetForm();
+
+      message.textContent = "";
+
+      search.value = "";
+
+      box.scrollIntoView({
+        behavior:"smooth"
+      });
+
+      await loadCustomers();
+
+    } catch (err) {
+
+      alert("خطا: " + err.message);
+
+    }
+  };
+
+})();
+</script>
 </body>
 </html>
