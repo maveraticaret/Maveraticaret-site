@@ -594,5 +594,290 @@ inventoryButton.onclick = async function () {
   };
 })();
 </script>
+<script>
+(() => {
+
+  const btn = [...document.querySelectorAll("#adminMenu button")]
+    .find(b => b.textContent.includes("ثبت خرید و ورود بار"));
+
+  if (!btn) return;
+
+  btn.disabled = false;
+
+  const box = document.createElement("section");
+
+  box.hidden = true;
+
+  box.style.cssText =
+    "background:white;padding:25px;border-radius:12px;margin-top:20px;overflow:auto";
+
+  document.querySelector("main").appendChild(box);
+
+  box.innerHTML = `
+    <h2>ثبت فاکتور خرید</h2>
+
+    <form id="purchaseForm"
+      style="display:grid;gap:12px;max-width:650px">
+
+      <label>شماره فاکتور خرید *</label>
+      <input name="purchase_number"
+        inputmode="numeric" pattern="[0-9]+" required>
+
+      <label>تأمین‌کننده *</label>
+      <select name="supplier_id" required>
+        <option value="">انتخاب تأمین‌کننده</option>
+      </select>
+
+      <label>تاریخ خرید *</label>
+      <input name="purchase_date" type="date" required>
+
+      <label>توضیحات</label>
+      <textarea name="notes" rows="4"></textarea>
+
+      <button type="submit"
+        style="background:#176775;color:white">
+        ذخیره فاکتور خرید
+      </button>
+
+    </form>
+
+    <p id="purchaseMessage" role="status"></p>
+
+    <hr>
+
+    <h3>لیست فاکتورهای خرید</h3>
+
+    <div id="purchaseList"></div>
+  `;
+
+  box.querySelectorAll("input,select,textarea").forEach(el => {
+    el.style.cssText =
+      "padding:12px;border:1px solid #cbd5e1;border-radius:7px;font:inherit;width:100%";
+  });
+
+  const form = box.querySelector("#purchaseForm");
+  const message = box.querySelector("#purchaseMessage");
+  const list = box.querySelector("#purchaseList");
+  const save = form.querySelector('[type="submit"]');
+
+  function setDate() {
+    const d = new Date();
+
+    form.elements.purchase_date.value =
+      d.getFullYear() + "-" +
+      String(d.getMonth() + 1).padStart(2,"0") + "-" +
+      String(d.getDate()).padStart(2,"0");
+  }
+
+  setDate();
+
+  async function checkAdmin() {
+
+    const { data, error } = await db.rpc("is_admin");
+
+    if (error || data !== true) {
+      throw new Error("دسترسی مدیر لازم است.");
+    }
+  }
+
+  async function loadSuppliers() {
+
+    const { data, error } = await db
+      .from("suppliers")
+      .select("id,name,company")
+      .order("name");
+
+    if (error) throw error;
+
+    const select = form.elements.supplier_id;
+
+    select.replaceChildren(
+      new Option("انتخاب تأمین‌کننده", "")
+    );
+
+    data.forEach(row => {
+
+      const label = row.name +
+        (row.company ? " - " + row.company : "");
+
+      select.add(new Option(label, row.id));
+
+    });
+
+    save.disabled = data.length === 0;
+
+    if (!data.length) {
+      message.textContent =
+        "ابتدا یک تأمین‌کننده ثبت کنید.";
+    }
+
+    return new Map(data.map(row => [row.id, row.name]));
+  }
+
+  async function loadPurchases(suppliers) {
+
+    list.textContent = "در حال دریافت فاکتورها...";
+
+    const { data, error } = await db
+      .from("purchases")
+      .select("id,purchase_number,supplier_id,purchase_date,notes")
+      .order("purchase_date", { ascending: false });
+
+    if (error) throw error;
+
+    list.replaceChildren();
+
+    if (!data.length) {
+      list.textContent =
+        "هنوز فاکتور خریدی ثبت نشده است.";
+      return;
+    }
+
+    const table = document.createElement("table");
+
+    table.style.cssText =
+      "width:100%;border-collapse:collapse;white-space:nowrap";
+
+    const head = table.insertRow();
+
+    [
+      "شماره فاکتور",
+      "تأمین‌کننده",
+      "تاریخ خرید",
+      "توضیحات"
+    ].forEach(label => {
+
+      const th = document.createElement("th");
+
+      th.textContent = label;
+
+      th.style.cssText =
+        "background:#176775;color:white;padding:12px";
+
+      head.appendChild(th);
+    });
+
+    data.forEach(row => {
+
+      const tr = table.insertRow();
+
+      [
+        row.purchase_number,
+        suppliers.get(row.supplier_id) || "—",
+        row.purchase_date,
+        row.notes || "—"
+      ].forEach(value => {
+
+        const td = tr.insertCell();
+
+        td.textContent = value;
+
+        td.style.cssText =
+          "padding:12px;border-bottom:1px solid #ddd;text-align:center";
+
+      });
+    });
+
+    list.appendChild(table);
+  }
+
+  let suppliers = new Map();
+
+  form.onsubmit = async event => {
+
+    event.preventDefault();
+
+    save.disabled = true;
+
+    message.textContent = "در حال ذخیره فاکتور...";
+
+    try {
+
+      await checkAdmin();
+
+      const payload = {
+
+        purchase_number:
+          form.elements.purchase_number.value.trim(),
+
+        supplier_id:
+          form.elements.supplier_id.value,
+
+        purchase_date:
+          form.elements.purchase_date.value,
+
+        notes:
+          form.elements.notes.value.trim() || null
+
+      };
+
+      const { error } = await db
+        .from("purchases")
+        .insert(payload);
+
+      if (error) throw error;
+
+      form.reset();
+
+      setDate();
+
+      message.style.color = "green";
+
+      message.textContent =
+        "فاکتور خرید با موفقیت ثبت شد.";
+
+      try {
+        await loadPurchases(suppliers);
+      } catch (err) {
+        list.textContent =
+          "فاکتور ثبت شد؛ خطا در به‌روزرسانی لیست: " +
+          err.message;
+      }
+
+    } catch (err) {
+
+      message.style.color = "red";
+
+      message.textContent = err.code === "23505"
+        ? "این شماره فاکتور قبلاً ثبت شده است."
+        : "خطا: " + err.message;
+
+    } finally {
+
+      save.disabled = false;
+
+    }
+  };
+
+  btn.onclick = async () => {
+
+    try {
+
+      await checkAdmin();
+
+      document.querySelectorAll("main > section")
+        .forEach(section => section.hidden = true);
+
+      box.hidden = false;
+
+      message.textContent = "";
+
+      save.disabled = true;
+
+      box.scrollIntoView({ behavior: "smooth" });
+
+      suppliers = await loadSuppliers();
+
+      await loadPurchases(suppliers);
+
+    } catch (err) {
+
+      alert("خطا: " + err.message);
+
+    }
+  };
+
+})();
+</script>
 </body>
 </html>
