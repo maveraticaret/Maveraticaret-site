@@ -879,5 +879,389 @@ inventoryButton.onclick = async function () {
 
 })();
 </script>
+<script>
+(() => {
+
+  const btn = [...document.querySelectorAll("#adminMenu button")]
+    .find(b => b.textContent.includes("مدیریت بندیل‌ها"));
+
+  if (!btn) return;
+
+  btn.disabled = false;
+
+  const staffBtn = btn.cloneNode(true);
+
+  document.querySelector("main > .menu:not(#adminMenu)")
+    .appendChild(staffBtn);
+
+  staffBtn.hidden = true;
+
+  const box = document.createElement("section");
+
+  box.hidden = true;
+
+  box.style.cssText =
+    "background:white;padding:25px;border-radius:12px;margin-top:20px;overflow:auto";
+
+  document.querySelector("main").appendChild(box);
+
+  box.innerHTML = `
+    <h2>مدیریت بندیل‌ها و ثبت ورود چوب</h2>
+
+    <form style="display:grid;gap:12px;max-width:650px">
+
+      <label>شماره فاکتور خرید *</label>
+      <select name="purchase_id" required></select>
+
+      <label>شماره بندیل *</label>
+      <input name="bundle_number" required>
+
+      <label>نوع چوب *</label>
+      <input name="wood_type" list="woodTypes" required>
+
+      <datalist id="woodTypes">
+        <option value="راش">
+        <option value="بلوط">
+        <option value="گردو">
+        <option value="کاج">
+        <option value="افرا">
+        <option value="زبان گنجشک">
+      </datalist>
+
+      <label>ضخامت (میلی‌متر) *</label>
+      <input name="thickness_mm" type="number"
+        min="0.001" step="any" required>
+
+      <label>عرض (میلی‌متر)</label>
+      <input name="width_mm" type="number"
+        min="0.001" step="any">
+
+      <label>طول (میلی‌متر)</label>
+      <input name="length_mm" type="number"
+        min="0.001" step="any">
+
+      <label>درجه کیفی</label>
+      <input name="grade" list="woodGrades">
+
+      <datalist id="woodGrades">
+        <option value="A">
+        <option value="AB">
+        <option value="B">
+        <option value="BC">
+        <option value="C">
+      </datalist>
+
+      <label>تعداد قطعات</label>
+      <input name="quantity" type="number"
+        min="1" step="1">
+
+      <label>حجم بندیل (مترمکعب) *</label>
+      <input name="volume_m3" type="number"
+        min="0.000001" step="any" required>
+
+      <div id="bundlePriceBox" hidden>
+        <label>قیمت خرید به دلار</label>
+        <input name="purchase_price_usd"
+          type="number" min="0" step="any">
+      </div>
+
+      <label>کشور مبدأ</label>
+      <input name="country_of_origin">
+
+      <label>تاریخ ورود *</label>
+      <input name="entry_date" type="date" required>
+
+      <label>توضیحات</label>
+      <textarea name="notes" rows="3"></textarea>
+
+      <button type="submit"
+        style="background:#176775;color:white">
+        ثبت بندیل در انبار
+      </button>
+
+    </form>
+
+    <p id="bundleMessage" role="status"></p>
+
+    <hr>
+
+    <h3>لیست بندیل‌های ثبت‌شده</h3>
+
+    <div id="bundleList"></div>
+  `;
+
+  box.querySelectorAll("input,select,textarea")
+    .forEach(el => {
+      el.style.cssText =
+        "padding:12px;border:1px solid #cbd5e1;border-radius:7px;font:inherit;width:100%";
+    });
+
+  const form = box.querySelector("form");
+  const message = box.querySelector("#bundleMessage");
+  const list = box.querySelector("#bundleList");
+  const save = form.querySelector('[type="submit"]');
+  const priceBox = box.querySelector("#bundlePriceBox");
+
+  let isAdmin = false;
+
+  function setDate() {
+    const d = new Date();
+
+    form.elements.entry_date.value =
+      d.getFullYear() + "-" +
+      String(d.getMonth()+1).padStart(2,"0") + "-" +
+      String(d.getDate()).padStart(2,"0");
+  }
+
+  setDate();
+
+  async function checkAccess() {
+
+    const active = await db.rpc("is_active_user");
+
+    if (active.error || active.data !== true) {
+      throw new Error("دسترسی مجاز نیست.");
+    }
+
+    const admin = await db.rpc("is_admin");
+
+    if (admin.error) throw admin.error;
+
+    isAdmin = admin.data === true;
+
+    priceBox.hidden = !isAdmin;
+
+    form.elements.purchase_price_usd.disabled = !isAdmin;
+
+    if (!isAdmin) {
+      form.elements.purchase_price_usd.value = "";
+    }
+  }
+
+  async function loadPurchases() {
+
+    const { data, error } =
+      await db.rpc("staff_purchase_list");
+
+    if (error) throw error;
+
+    const select = form.elements.purchase_id;
+
+    select.replaceChildren(
+      new Option("انتخاب فاکتور خرید", "")
+    );
+
+    data.forEach(row => {
+      select.add(
+        new Option(row.purchase_number, row.purchase_id)
+      );
+    });
+
+    save.disabled = data.length === 0;
+
+    if (!data.length) {
+      message.textContent =
+        "ابتدا مدیر باید فاکتور خرید ثبت کند.";
+    }
+  }
+
+  async function loadBundles() {
+
+    list.textContent = "در حال دریافت اطلاعات...";
+
+    const { data, error } =
+      await db.rpc("staff_inventory");
+
+    if (error) throw error;
+
+    list.replaceChildren();
+
+    if (!data.length) {
+      list.textContent = "هنوز بندیل ثبت نشده است.";
+      return;
+    }
+
+    const columns = [
+      ["bundle_number","شماره بندیل"],
+      ["wood_type","نوع چوب"],
+      ["thickness_mm","ضخامت"],
+      ["width_mm","عرض"],
+      ["length_mm","طول"],
+      ["grade","درجه"],
+      ["quantity","تعداد"],
+      ["volume_m3","حجم"],
+      ["country_of_origin","مبدأ"],
+      ["entry_date","تاریخ ورود"],
+      ["status","وضعیت"]
+    ];
+
+    const table = document.createElement("table");
+
+    table.style.cssText =
+      "width:100%;border-collapse:collapse;white-space:nowrap";
+
+    const head = table.insertRow();
+
+    columns.forEach(([key,label]) => {
+
+      const th = document.createElement("th");
+
+      th.textContent = label;
+
+      th.style.cssText =
+        "background:#176775;color:white;padding:12px";
+
+      head.appendChild(th);
+    });
+
+    data.forEach(row => {
+
+      const tr = table.insertRow();
+
+      columns.forEach(([key]) => {
+
+        const td = tr.insertCell();
+
+        td.textContent = row[key] ?? "—";
+
+        td.style.cssText =
+          "padding:12px;border-bottom:1px solid #ddd;text-align:center";
+
+      });
+    });
+
+    list.appendChild(table);
+  }
+
+  form.onsubmit = async event => {
+
+    event.preventDefault();
+
+    save.disabled = true;
+
+    message.textContent = "در حال ثبت بندیل...";
+
+    try {
+
+      await checkAccess();
+
+      const text = name =>
+        form.elements[name].value.trim() || null;
+
+      const num = name =>
+        form.elements[name].value === ""
+          ? null
+          : Number(form.elements[name].value);
+
+      const payload = {
+
+        purchase_id: text("purchase_id"),
+        bundle_number: text("bundle_number"),
+        wood_type: text("wood_type"),
+        thickness_mm: num("thickness_mm"),
+        width_mm: num("width_mm"),
+        length_mm: num("length_mm"),
+        grade: text("grade"),
+        quantity: num("quantity"),
+        volume_m3: num("volume_m3"),
+        country_of_origin: text("country_of_origin"),
+        entry_date: text("entry_date"),
+        notes: text("notes")
+
+      };
+
+      if (!payload.bundle_number ||
+          !payload.wood_type ||
+          !payload.purchase_id ||
+          !payload.entry_date ||
+          !(payload.thickness_mm > 0) ||
+          !(payload.volume_m3 > 0)) {
+
+        throw new Error("اطلاعات الزامی را کامل کنید.");
+      }
+
+      payload.purchase_price_usd =
+        isAdmin ? num("purchase_price_usd") : null;
+
+      const { error } = await db
+        .from("bundles")
+        .insert(payload);
+
+      if (error) throw error;
+
+      const selectedPurchase = payload.purchase_id;
+
+      form.reset();
+
+      form.elements.purchase_id.value = selectedPurchase;
+
+      setDate();
+
+      message.style.color = "green";
+
+      message.textContent =
+        "بندیل با موفقیت در انبار ثبت شد.";
+
+      try {
+        await loadBundles();
+      } catch (err) {
+        list.textContent =
+          "بندیل ثبت شد؛ خطا در به‌روزرسانی لیست.";
+      }
+
+    } catch (err) {
+
+      message.style.color = "red";
+
+      message.textContent = err.code === "23505"
+        ? "این شماره بندیل قبلاً ثبت شده است."
+        : "خطا: " + err.message;
+
+    } finally {
+
+      save.disabled = false;
+
+    }
+  };
+
+  async function openBundles() {
+
+    try {
+
+      await checkAccess();
+
+      document.querySelectorAll("main > section")
+        .forEach(section => section.hidden = true);
+
+      box.hidden = false;
+
+      message.textContent = "";
+
+      save.disabled = true;
+
+      box.scrollIntoView({behavior:"smooth"});
+
+      await loadPurchases();
+
+      await loadBundles();
+
+    } catch (err) {
+
+      alert("خطا: " + err.message);
+
+    }
+  }
+
+  btn.onclick = openBundles;
+  staffBtn.onclick = openBundles;
+
+  db.rpc("is_admin").then(({data,error}) => {
+    if (!error && data === false) {
+      staffBtn.hidden = false;
+    }
+  });
+
+})();
+</script>
 </body>
 </html>
