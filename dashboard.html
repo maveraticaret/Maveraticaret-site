@@ -363,5 +363,236 @@ inventoryButton.onclick = async function () {
   }
 };
 </script>
+<script>
+(() => {
+  const btn = [...document.querySelectorAll("#adminMenu button")]
+    .find(b => b.textContent.includes("تأمین‌کنندگان"));
+
+  if (!btn) return;
+
+  btn.disabled = false;
+
+  const box = document.createElement("section");
+  box.hidden = true;
+  box.style.cssText =
+    "background:white;padding:25px;border-radius:12px;margin-top:20px;overflow:auto";
+
+  document.querySelector("main").appendChild(box);
+
+  box.innerHTML = `
+    <h2>مدیریت تأمین‌کنندگان</h2>
+
+    <form id="supplierForm" style="display:grid;gap:12px;max-width:650px">
+
+      <label>نام تأمین‌کننده *</label>
+      <input name="name" required>
+
+      <label>نام شرکت</label>
+      <input name="company">
+
+      <label>کشور</label>
+      <input name="country">
+
+      <label>شماره تلفن</label>
+      <input name="phone" type="tel" dir="ltr">
+
+      <label>آدرس</label>
+      <textarea name="address"></textarea>
+
+      <label>توضیحات</label>
+      <textarea name="notes"></textarea>
+
+      <button type="submit"
+        style="background:#176775;color:white">
+        ذخیره تأمین‌کننده
+      </button>
+
+      <button type="button" id="supplierReset">
+        فرم جدید
+      </button>
+
+    </form>
+
+    <p id="supplierMessage" role="status"></p>
+
+    <hr>
+
+    <h3>لیست تأمین‌کنندگان</h3>
+
+    <div id="supplierList"></div>
+  `;
+
+  box.querySelectorAll("input,textarea").forEach(el => {
+    el.style.cssText =
+      "padding:12px;border:1px solid #cbd5e1;border-radius:7px;font:inherit;width:100%";
+  });
+
+  const form = box.querySelector("#supplierForm");
+  const message = box.querySelector("#supplierMessage");
+  const list = box.querySelector("#supplierList");
+  const save = form.querySelector('[type="submit"]');
+
+  let editId = null;
+
+  const fields = [
+    ["name", "نام"],
+    ["company", "شرکت"],
+    ["country", "کشور"],
+    ["phone", "تلفن"],
+    ["address", "آدرس"],
+    ["notes", "توضیحات"]
+  ];
+
+  function resetForm() {
+    editId = null;
+    form.reset();
+    save.textContent = "ذخیره تأمین‌کننده";
+  }
+
+  box.querySelector("#supplierReset").onclick = resetForm;
+
+  async function loadSuppliers() {
+
+    list.textContent = "در حال دریافت اطلاعات...";
+
+    const { data, error } = await db
+      .from("suppliers")
+      .select("id,name,company,country,phone,address,notes")
+      .order("name");
+
+    if (error) {
+      list.textContent = "خطا: " + error.message;
+      return;
+    }
+
+    list.replaceChildren();
+
+    if (!data.length) {
+      list.textContent = "هنوز تأمین‌کننده‌ای ثبت نشده است.";
+      return;
+    }
+
+    const table = document.createElement("table");
+    table.style.cssText =
+      "width:100%;border-collapse:collapse;white-space:nowrap";
+
+    const head = table.insertRow();
+
+    [...fields.map(f => f[1]), "عملیات"].forEach(label => {
+      const th = document.createElement("th");
+      th.textContent = label;
+      th.style.cssText =
+        "background:#176775;color:white;padding:12px";
+      head.appendChild(th);
+    });
+
+    data.forEach(row => {
+      const tr = table.insertRow();
+
+      fields.forEach(([key]) => {
+        const td = tr.insertCell();
+        td.textContent = row[key] ?? "—";
+        td.style.cssText =
+          "padding:12px;border-bottom:1px solid #ddd";
+      });
+
+      const td = tr.insertCell();
+      const edit = document.createElement("button");
+
+      edit.textContent = "ویرایش";
+      edit.style.cssText =
+        "background:#176775;color:white";
+
+      edit.onclick = () => {
+        editId = row.id;
+
+        fields.forEach(([key]) => {
+          form.elements[key].value = row[key] ?? "";
+        });
+
+        save.textContent = "ذخیره تغییرات";
+        form.scrollIntoView({ behavior: "smooth" });
+      };
+
+      td.appendChild(edit);
+    });
+
+    list.appendChild(table);
+  }
+
+  form.onsubmit = async event => {
+    event.preventDefault();
+
+    const payload = {};
+
+    fields.forEach(([key]) => {
+      payload[key] =
+        form.elements[key].value.trim() || null;
+    });
+
+    if (!payload.name) {
+      message.textContent = "نام تأمین‌کننده الزامی است.";
+      return;
+    }
+
+    save.disabled = true;
+    message.textContent = "در حال ذخیره...";
+
+    try {
+      const admin = await db.rpc("is_admin");
+
+      if (admin.error || admin.data !== true) {
+        throw new Error("دسترسی مدیر لازم است.");
+      }
+
+      let query;
+
+      if (editId) {
+        query = db.from("suppliers")
+          .update(payload)
+          .eq("id", editId);
+      } else {
+        query = db.from("suppliers").insert(payload);
+      }
+
+      const { error } = await query.select("id").single();
+
+      if (error) throw error;
+
+      resetForm();
+
+      message.style.color = "green";
+      message.textContent = "اطلاعات با موفقیت ذخیره شد.";
+
+      await loadSuppliers();
+
+    } catch (err) {
+      message.style.color = "red";
+      message.textContent = "خطا: " + err.message;
+    } finally {
+      save.disabled = false;
+    }
+  };
+
+  btn.onclick = async () => {
+    const admin = await db.rpc("is_admin");
+
+    if (admin.error || admin.data !== true) {
+      alert("دسترسی مدیر لازم است.");
+      return;
+    }
+
+    box.hidden = false;
+
+    if (typeof inventoryBox !== "undefined") {
+      inventoryBox.hidden = true;
+    }
+
+    box.scrollIntoView({ behavior: "smooth" });
+
+    await loadSuppliers();
+  };
+})();
+</script>
 </body>
 </html>
