@@ -2151,5 +2151,379 @@ inventoryButton.onclick = async function () {
 
 })();
 </script>
+<script>
+(() => {
+
+  const btn = [...document.querySelectorAll("#adminMenu button")]
+    .find(b => b.textContent.includes("گزارش‌های مالی"));
+
+  if (!btn) return;
+
+  btn.disabled = false;
+
+  const box = document.createElement("section");
+
+  box.hidden = true;
+
+  box.style.cssText =
+    "background:white;padding:25px;border-radius:12px;margin-top:20px;overflow:auto";
+
+  document.querySelector("main").appendChild(box);
+
+  box.innerHTML = `
+    <h2>گزارش‌های مالی MAVERA</h2>
+
+    <button id="refreshFinance"
+      style="background:#176775;color:white">
+      به‌روزرسانی گزارش
+    </button>
+
+    <div id="financeSummary"
+      class="cards"></div>
+
+    <p id="financeMessage"></p>
+
+    <hr>
+
+    <h3>جزئیات مالی بندیل‌ها</h3>
+
+    <div id="financeList"></div>
+  `;
+
+  const summary = box.querySelector("#financeSummary");
+  const message = box.querySelector("#financeMessage");
+  const list = box.querySelector("#financeList");
+
+  const refresh = box.querySelector("#refreshFinance");
+
+  const format = (value, digits = 2) =>
+    Number(value).toLocaleString("en-US", {
+      maximumFractionDigits: digits
+    });
+
+  const sum = (rows, key) =>
+    rows.reduce(
+      (total,row) => total + Number(row[key] ?? 0),
+      0
+    );
+
+  async function checkAdmin() {
+
+    const active = await db.rpc("is_active_user");
+
+    if (active.error || active.data !== true) {
+      throw new Error("دسترسی مجاز نیست.");
+    }
+
+    const {data,error} = await db.rpc("is_admin");
+
+    if (error || data !== true) {
+      throw new Error("دسترسی مدیر لازم است.");
+    }
+  }
+
+  function addCard(label,value) {
+
+    const card = document.createElement("div");
+
+    card.className = "card";
+
+    const name = document.createElement("div");
+
+    name.textContent = label;
+
+    const amount = document.createElement("div");
+
+    amount.className = "value";
+
+    amount.textContent = value;
+
+    card.append(name,amount);
+
+    summary.appendChild(card);
+  }
+
+  async function loadFinance() {
+
+    refresh.disabled = true;
+
+    message.textContent =
+      "در حال دریافت اطلاعات مالی...";
+
+    summary.replaceChildren();
+    list.replaceChildren();
+
+    try {
+
+      await checkAdmin();
+
+      const rows = [];
+
+      const pageSize = 500;
+
+      for (let start = 0; ; start += pageSize) {
+
+        const {data,error} = await db
+          .from("bundles")
+          .select(
+            "id,bundle_number,wood_type,volume_m3,purchase_price_usd,purchase_total_usd,sale_price_irr,sale_total_irr,sale_id,entry_date,exit_date"
+          )
+          .order("id")
+          .range(start,start + pageSize - 1);
+
+        if (error) throw error;
+
+        rows.push(...data);
+
+        if (data.length < pageSize) break;
+      }
+
+      const available = rows.filter(
+        row => row.exit_date === null
+      );
+
+      const sold = rows.filter(
+        row => row.sale_id !== null
+      );
+
+      const stockVolume =
+        sum(available,"volume_m3");
+
+      const soldVolume =
+        sum(sold,"volume_m3");
+
+      const stockValue =
+        sum(available,"purchase_total_usd");
+
+      const totalPurchase =
+        sum(rows,"purchase_total_usd");
+
+      const totalSales =
+        sum(sold,"sale_total_irr");
+
+      const missingPrice = rows.filter(
+        row => row.purchase_price_usd === null
+      ).length;
+
+      const missingPurchaseTotal = rows.filter(
+        row => row.purchase_total_usd === null
+      ).length;
+
+      const missingStockTotal = available.filter(
+        row => row.purchase_total_usd === null
+      ).length;
+
+      const missingSaleTotal = sold.filter(
+        row => row.sale_total_irr === null
+      ).length;
+
+      const stockText =
+        format(stockValue) + " $" +
+        (missingStockTotal ? " (ناقص)" : "");
+
+      const purchaseText =
+        format(totalPurchase) + " $" +
+        (missingPurchaseTotal ? " (ناقص)" : "");
+
+      const salesText =
+        format(totalSales,0) + " ریال" +
+        (missingSaleTotal ? " (ناقص)" : "");
+
+      addCard(
+        "حجم موجودی انبار",
+        format(stockVolume,3) + " m³"
+      );
+
+      addCard(
+        "ارزش موجودی انبار",
+        stockText
+      );
+
+      addCard(
+        "مجموع خرید",
+        purchaseText
+      );
+
+      addCard(
+        "مجموع فروش",
+        salesText
+      );
+
+      addCard(
+        "حجم چوب فروخته‌شده",
+        format(soldVolume,3) + " m³"
+      );
+
+      addCard(
+        "تعداد بندیل‌های موجود",
+        format(available.length,0)
+      );
+
+      addCard(
+        "تعداد بندیل‌های فروخته‌شده",
+        format(sold.length,0)
+      );
+
+      addCard(
+        "بندیل‌های بدون قیمت خرید",
+        format(missingPrice,0)
+      );
+
+      const topCards =
+        document.querySelectorAll("#adminCards .value");
+
+      if (topCards.length >= 4) {
+
+        topCards[0].textContent =
+          format(stockVolume,3) + " m³";
+
+        topCards[1].textContent = stockText;
+
+        topCards[2].textContent = purchaseText;
+
+        topCards[3].textContent = salesText;
+      }
+
+      const columns = [
+
+        ["bundle_number","شماره بندیل"],
+        ["wood_type","نوع چوب"],
+        ["volume_m3","حجم m³"],
+        ["purchase_price_usd","قیمت خرید $"],
+        ["purchase_total_usd","مبلغ کل خرید $"],
+        ["sale_price_irr","قیمت فروش ریال"],
+        ["sale_total_irr","مبلغ کل فروش ریال"],
+        ["entry_date","تاریخ ورود"],
+        ["exit_date","تاریخ خروج"]
+
+      ];
+
+      const table = document.createElement("table");
+
+      table.style.cssText =
+        "width:100%;border-collapse:collapse;white-space:nowrap";
+
+      const head = table.insertRow();
+
+      columns.forEach(([key,label]) => {
+
+        const th = document.createElement("th");
+
+        th.textContent = label;
+
+        th.style.cssText =
+          "background:#176775;color:white;padding:12px";
+
+        head.appendChild(th);
+      });
+
+      rows.forEach(row => {
+
+        const tr = table.insertRow();
+
+        columns.forEach(([key]) => {
+
+          const td = tr.insertCell();
+
+          let value = row[key];
+
+          if (value === null || value === undefined) {
+
+            value = "—";
+
+          } else if (key.endsWith("_usd")) {
+
+            value = format(value,2);
+
+          } else if (key.endsWith("_irr")) {
+
+            value = format(value,0);
+
+          } else if (key === "volume_m3") {
+
+            value = format(value,3);
+          }
+
+          td.textContent = value;
+
+          td.style.cssText =
+            "padding:12px;border-bottom:1px solid #ddd;text-align:center";
+        });
+
+      });
+
+      if (rows.length) {
+
+        list.appendChild(table);
+
+      } else {
+
+        list.textContent =
+          "هنوز اطلاعات مالی ثبت نشده است.";
+      }
+
+      message.style.color =
+        missingPurchaseTotal || missingSaleTotal
+          ? "#b45309"
+          : "green";
+
+      message.textContent =
+        "تعداد کل بندیل‌ها: " + rows.length +
+        " | مبلغ خرید ثبت‌نشده: " +
+        missingPurchaseTotal +
+        " | مبلغ فروش ثبت‌نشده: " +
+        missingSaleTotal;
+
+    } catch (err) {
+
+      message.style.color = "red";
+
+      message.textContent =
+        "خطا در دریافت گزارش: " + err.message;
+
+      document.querySelectorAll("#adminCards .value")
+        .forEach(el => el.textContent = "—");
+
+    } finally {
+
+      refresh.disabled = false;
+    }
+  }
+
+  btn.onclick = async () => {
+
+    try {
+
+      await checkAdmin();
+
+      document.querySelectorAll("main > section")
+        .forEach(section => section.hidden = true);
+
+      box.hidden = false;
+
+      box.scrollIntoView({
+        behavior:"smooth"
+      });
+
+      await loadFinance();
+
+    } catch (err) {
+
+      alert("خطا: " + err.message);
+    }
+  };
+
+  refresh.onclick = loadFinance;
+
+  db.rpc("is_admin").then(({data,error}) => {
+
+    if (!error && data === true) {
+
+      loadFinance();
+    }
+  });
+
+})();
+</script>
 </body>
 </html>
