@@ -2881,5 +2881,551 @@ inventoryButton.onclick = async function () {
 
 })();
 </script>
+<script>
+(() => {
+
+  const menu = document.getElementById("adminMenu");
+
+  const btn = document.createElement("button");
+
+  btn.textContent = "📋 سوابق فعالیت کاربران";
+
+  menu.appendChild(btn);
+
+  const box = document.createElement("section");
+
+  box.hidden = true;
+
+  box.style.cssText =
+    "background:white;padding:25px;border-radius:12px;margin-top:20px;overflow:auto";
+
+  document.querySelector("main").appendChild(box);
+
+  box.innerHTML = `
+    <h2>سوابق فعالیت کاربران MAVERA</h2>
+
+    <p>تاریخچه ثبت، ویرایش و حذف اطلاعات سیستم</p>
+
+    <div id="auditFilters"
+      style="display:grid;gap:12px;max-width:650px">
+
+      <label>کاربر</label>
+      <select id="auditUser">
+        <option value="">همه کاربران</option>
+      </select>
+
+      <label>بخش سیستم</label>
+      <select id="auditTable">
+        <option value="">همه بخش‌ها</option>
+        <option value="bundles">بندیل‌ها</option>
+        <option value="customers">مشتریان</option>
+        <option value="suppliers">تأمین‌کنندگان</option>
+        <option value="purchases">خرید</option>
+        <option value="sales">فروش</option>
+        <option value="profiles">کارکنان</option>
+      </select>
+
+      <label>نوع عملیات</label>
+      <select id="auditOperation">
+        <option value="">همه عملیات</option>
+        <option value="INSERT">ثبت اطلاعات</option>
+        <option value="UPDATE">ویرایش اطلاعات</option>
+        <option value="DELETE">حذف اطلاعات</option>
+      </select>
+
+      <label>از تاریخ</label>
+      <input id="auditFrom" type="date">
+
+      <label>تا تاریخ</label>
+      <input id="auditTo" type="date">
+
+      <button id="auditSearch"
+        style="background:#176775;color:white">
+        جستجو و به‌روزرسانی
+      </button>
+
+      <button id="auditReset">
+        پاک کردن فیلترها
+      </button>
+
+    </div>
+
+    <p id="auditMessage" role="status"></p>
+
+    <hr>
+
+    <div id="auditList"></div>
+
+    <div style="display:flex;gap:12px;margin-top:20px">
+
+      <button id="auditPrev">صفحه قبل</button>
+
+      <span id="auditPage"></span>
+
+      <button id="auditNext">صفحه بعد</button>
+
+    </div>
+
+    <hr>
+
+    <div id="auditDetails" hidden>
+
+      <h3>جزئیات عملیات</h3>
+
+      <p id="auditDetailInfo"></p>
+
+      <h4>اطلاعات قبل از تغییر</h4>
+
+      <pre id="auditOld"
+        style="background:#f1f5f9;padding:15px;overflow:auto;direction:ltr;text-align:left"></pre>
+
+      <h4>اطلاعات بعد از تغییر</h4>
+
+      <pre id="auditNew"
+        style="background:#f1f5f9;padding:15px;overflow:auto;direction:ltr;text-align:left"></pre>
+
+      <button id="auditClose">بستن جزئیات</button>
+
+    </div>
+  `;
+
+  const get = id => box.querySelector("#" + id);
+
+  box.querySelectorAll("input,select")
+    .forEach(el => {
+
+      el.style.cssText =
+        "padding:12px;border:1px solid #cbd5e1;border-radius:7px;font:inherit;width:100%";
+    });
+
+  const message = get("auditMessage");
+  const list = get("auditList");
+  const details = get("auditDetails");
+
+  const pageSize = 50;
+
+  let page = 0;
+
+  let users = new Map();
+
+  const tableNames = {
+
+    bundles: "بندیل‌ها",
+    customers: "مشتریان",
+    suppliers: "تأمین‌کنندگان",
+    purchases: "خرید",
+    sales: "فروش",
+    profiles: "کارکنان"
+  };
+
+  const operationNames = {
+
+    INSERT: "ثبت",
+    UPDATE: "ویرایش",
+    DELETE: "حذف"
+  };
+
+  async function checkAdmin() {
+
+    const active = await db.rpc("is_active_user");
+
+    if (active.error || active.data !== true) {
+
+      throw new Error("حساب کاربری فعال نیست.");
+    }
+
+    const {data,error} = await db.rpc("is_admin");
+
+    if (error || data !== true) {
+
+      throw new Error("دسترسی مدیر لازم است.");
+    }
+  }
+
+  async function loadUsers() {
+
+    const {data,error} = await db
+      .from("profiles")
+      .select("*");
+
+    if (error) throw error;
+
+    users = new Map();
+
+    const select = get("auditUser");
+
+    const previous = select.value;
+
+    select.replaceChildren(
+      new Option("همه کاربران","")
+    );
+
+    (data || []).forEach(row => {
+
+      const name =
+        row.username ||
+        row.full_name ||
+        row.email ||
+        row.id;
+
+      users.set(String(row.id),name);
+
+      select.add(new Option(name,row.id));
+
+    });
+
+    select.value = previous;
+  }
+
+  function userName(id) {
+
+    if (!id) return "سیستم / نامشخص";
+
+    return users.get(String(id)) || id;
+  }
+
+  function formatDate(value) {
+
+    if (!value) return "—";
+
+    return new Date(value).toLocaleString(
+      "fa-IR",
+      {
+        timeZone:"Europe/Istanbul",
+        year:"numeric",
+        month:"2-digit",
+        day:"2-digit",
+        hour:"2-digit",
+        minute:"2-digit",
+        second:"2-digit"
+      }
+    );
+  }
+
+  async function showDetails(row) {
+
+    try {
+
+      await checkAdmin();
+
+      get("auditDetailInfo").textContent =
+        userName(row.user_id) + " | " +
+        (tableNames[row.table_name] ||
+          row.table_name) + " | " +
+        (operationNames[row.operation] ||
+          row.operation) + " | " +
+        formatDate(row.created_at);
+
+      get("auditOld").textContent =
+        row.old_data == null
+          ? "اطلاعات قبلی وجود ندارد."
+          : JSON.stringify(row.old_data,null,2);
+
+      get("auditNew").textContent =
+        row.new_data == null
+          ? "اطلاعات جدید وجود ندارد."
+          : JSON.stringify(row.new_data,null,2);
+
+      details.hidden = false;
+
+      details.scrollIntoView({
+        behavior:"smooth"
+      });
+
+    } catch (err) {
+
+      alert("خطا: " + err.message);
+    }
+  }
+
+  async function loadLogs() {
+
+    get("auditSearch").disabled = true;
+    get("auditPrev").disabled = true;
+    get("auditNext").disabled = true;
+
+    details.hidden = true;
+
+    list.replaceChildren();
+
+    message.style.color = "#183b45";
+
+    message.textContent =
+      "در حال دریافت سوابق فعالیت...";
+
+    try {
+
+      await checkAdmin();
+
+      let query = db
+        .from("audit_logs")
+        .select(
+          "id,user_id,table_name,operation,record_id,old_data,new_data,created_at",
+          {count:"exact"}
+        );
+
+      const user = get("auditUser").value;
+      const table = get("auditTable").value;
+      const operation = get("auditOperation").value;
+      const from = get("auditFrom").value;
+      const to = get("auditTo").value;
+
+      if (from && to && from > to) {
+
+        throw new Error(
+          "بازه تاریخ انتخاب‌شده صحیح نیست."
+        );
+      }
+
+      if (user) {
+
+        query = query.eq("user_id",user);
+      }
+
+      if (table) {
+
+        query = query.eq("table_name",table);
+      }
+
+      if (operation) {
+
+        query = query.eq("operation",operation);
+      }
+
+      if (from) {
+
+        query = query.gte(
+          "created_at",
+          from + "T00:00:00+03:00"
+        );
+      }
+
+      if (to) {
+
+        const nextDay = new Date(
+          to + "T00:00:00+03:00"
+        );
+
+        nextDay.setTime(
+          nextDay.getTime() + 86400000
+        );
+
+        query = query.lt(
+          "created_at",
+          nextDay.toISOString()
+        );
+      }
+
+      const {data,error,count} = await query
+        .order("created_at",{ascending:false})
+        .order("id",{ascending:false})
+        .range(
+          page * pageSize,
+          page * pageSize + pageSize - 1
+        );
+
+      if (error) throw error;
+
+      const rows = data || [];
+
+      message.textContent =
+        "تعداد سوابق یافت‌شده: " +
+        Number(count || 0).toLocaleString("fa-IR");
+
+      get("auditPage").textContent =
+        "صفحه " + (page + 1) +
+        " از " +
+        Math.max(1,Math.ceil((count || 0)/pageSize));
+
+      get("auditPrev").disabled = page === 0;
+
+      get("auditNext").disabled =
+        (page + 1) * pageSize >= (count || 0);
+
+      if (!rows.length) {
+
+        list.textContent =
+          "هیچ سابقه‌ای یافت نشد.";
+
+        return;
+      }
+
+      const result = document.createElement("table");
+
+      result.style.cssText =
+        "width:100%;border-collapse:collapse;white-space:nowrap";
+
+      const head = result.insertRow();
+
+      [
+        "تاریخ و ساعت",
+        "کاربر",
+        "بخش سیستم",
+        "نوع عملیات",
+        "شناسه رکورد",
+        "جزئیات"
+      ].forEach(label => {
+
+        const th = document.createElement("th");
+
+        th.textContent = label;
+
+        th.style.cssText =
+          "background:#176775;color:white;padding:12px";
+
+        head.appendChild(th);
+      });
+
+      rows.forEach(row => {
+
+        const tr = result.insertRow();
+
+        function cell(value) {
+
+          const td = tr.insertCell();
+
+          td.textContent = value ?? "—";
+
+          td.style.cssText =
+            "padding:12px;border-bottom:1px solid #ddd;text-align:center";
+
+          return td;
+        }
+
+        cell(formatDate(row.created_at));
+
+        cell(userName(row.user_id));
+
+        cell(
+          tableNames[row.table_name] ||
+          row.table_name
+        );
+
+        const op = cell(
+          operationNames[row.operation] ||
+          row.operation
+        );
+
+        op.style.fontWeight = "bold";
+
+        op.style.color =
+          row.operation === "INSERT"
+            ? "green"
+            : row.operation === "DELETE"
+              ? "red"
+              : "#b45309";
+
+        cell(row.record_id);
+
+        const action = cell("");
+
+        const detailBtn =
+          document.createElement("button");
+
+        detailBtn.textContent = "مشاهده جزئیات";
+
+        detailBtn.style.cssText =
+          "background:#176775;color:white";
+
+        detailBtn.onclick = () =>
+          showDetails(row);
+
+        action.appendChild(detailBtn);
+
+      });
+
+      list.appendChild(result);
+
+    } catch (err) {
+
+      message.style.color = "red";
+
+      message.textContent =
+        "خطا: " + err.message;
+
+      get("auditPage").textContent = "";
+
+    } finally {
+
+      get("auditSearch").disabled = false;
+    }
+  }
+
+  get("auditSearch").onclick = () => {
+
+    page = 0;
+
+    loadLogs();
+  };
+
+  get("auditReset").onclick = () => {
+
+    [
+      "auditUser",
+      "auditTable",
+      "auditOperation",
+      "auditFrom",
+      "auditTo"
+    ].forEach(id => {
+
+      get(id).value = "";
+    });
+
+    page = 0;
+
+    loadLogs();
+  };
+
+  get("auditPrev").onclick = () => {
+
+    if (page > 0) {
+
+      page--;
+
+      loadLogs();
+    }
+  };
+
+  get("auditNext").onclick = () => {
+
+    page++;
+
+    loadLogs();
+  };
+
+  get("auditClose").onclick = () => {
+
+    details.hidden = true;
+  };
+
+  btn.onclick = async () => {
+
+    try {
+
+      await checkAdmin();
+
+      document.querySelectorAll("main > section")
+        .forEach(section => section.hidden = true);
+
+      box.hidden = false;
+
+      box.scrollIntoView({
+        behavior:"smooth"
+      });
+
+      page = 0;
+
+      await loadUsers();
+
+      await loadLogs();
+
+    } catch (err) {
+
+      alert("خطا: " + err.message);
+    }
+  };
+
+})();
+</script>
 </body>
 </html>
