@@ -1617,5 +1617,539 @@ inventoryButton.onclick = async function () {
 
 })();
 </script>
+<script>
+(() => {
+
+  const btn = [...document.querySelectorAll("#adminMenu button")]
+    .find(b => b.textContent.includes("ثبت فروش و خروج بار"));
+
+  if (!btn) return;
+
+  btn.disabled = false;
+
+  const staffBtn = btn.cloneNode(true);
+
+  document.querySelector("main > .menu:not(#adminMenu)")
+    .appendChild(staffBtn);
+
+  staffBtn.hidden = true;
+
+  const box = document.createElement("section");
+
+  box.hidden = true;
+
+  box.style.cssText =
+    "background:white;padding:25px;border-radius:12px;margin-top:20px;overflow:auto";
+
+  document.querySelector("main").appendChild(box);
+
+  box.innerHTML = `
+    <h2>ثبت فروش و خروج بار</h2>
+
+    <form id="saleForm"
+      style="display:grid;gap:12px;max-width:650px">
+
+      <label>شماره فاکتور فروش *</label>
+      <input name="invoice_number"
+        inputmode="numeric" pattern="[0-9]+" required>
+
+      <label>انتخاب مشتری *</label>
+      <select name="customer_id" required></select>
+
+      <label>تاریخ فروش *</label>
+      <input name="sale_date" type="date" required>
+
+      <label>توضیحات فاکتور</label>
+      <textarea name="notes" rows="3"></textarea>
+
+      <button type="submit"
+        style="background:#176775;color:white">
+        ثبت فاکتور فروش
+      </button>
+
+    </form>
+
+    <p id="saleMessage" role="status"></p>
+
+    <hr>
+
+    <h3>اختصاص بندیل به فاکتور فروش</h3>
+
+    <form id="exitForm"
+      style="display:grid;gap:12px;max-width:650px">
+
+      <label>شماره فاکتور فروش *</label>
+      <select name="sale_id" required></select>
+
+      <label>انتخاب بندیل موجود *</label>
+      <select name="bundle_id" required></select>
+
+      <p id="selectedBundleInfo"></p>
+
+      <label>قیمت فروش هر مترمکعب (ریال) *</label>
+      <input name="sale_price_irr"
+        type="number" min="0" step="1" required>
+
+      <p id="saleTotal"
+        style="font-size:20px;font-weight:bold"></p>
+
+      <label>تاریخ خروج بار *</label>
+      <input name="exit_date" type="date" required>
+
+      <button type="submit"
+        style="background:#176775;color:white">
+        ثبت فروش بندیل و خروج از انبار
+      </button>
+
+    </form>
+
+    <p id="exitMessage" role="status"></p>
+
+    <hr>
+
+    <h3>لیست فاکتورهای فروش</h3>
+
+    <div id="salesList"></div>
+  `;
+
+  box.querySelectorAll("input,select,textarea")
+    .forEach(el => {
+      el.style.cssText =
+        "padding:12px;border:1px solid #cbd5e1;border-radius:7px;font:inherit;width:100%";
+    });
+
+  const saleForm = box.querySelector("#saleForm");
+  const exitForm = box.querySelector("#exitForm");
+
+  const saleMessage = box.querySelector("#saleMessage");
+  const exitMessage = box.querySelector("#exitMessage");
+
+  const list = box.querySelector("#salesList");
+
+  const saleSave = saleForm.querySelector('[type="submit"]');
+  const exitSave = exitForm.querySelector('[type="submit"]');
+
+  let bundles = [];
+  let customers = new Map();
+
+  function today() {
+
+    const d = new Date();
+
+    return d.getFullYear() + "-" +
+      String(d.getMonth()+1).padStart(2,"0") + "-" +
+      String(d.getDate()).padStart(2,"0");
+  }
+
+  saleForm.elements.sale_date.value = today();
+  exitForm.elements.exit_date.value = today();
+
+  async function checkAccess() {
+
+    const {data,error} =
+      await db.rpc("is_active_user");
+
+    if (error || data !== true) {
+
+      throw new Error("دسترسی مجاز نیست.");
+    }
+  }
+
+  async function loadCustomers() {
+
+    const {data,error} = await db
+      .from("customers")
+      .select("id,name,company")
+      .order("name");
+
+    if (error) throw error;
+
+    customers = new Map(
+      data.map(row => [row.id,row.name])
+    );
+
+    const select = saleForm.elements.customer_id;
+
+    select.replaceChildren(
+      new Option("انتخاب مشتری","")
+    );
+
+    data.forEach(row => {
+
+      const label = row.name +
+        (row.company ? " - " + row.company : "");
+
+      select.add(new Option(label,row.id));
+
+    });
+
+    saleSave.disabled = !data.length;
+  }
+
+  async function loadSales(preferredId = "") {
+
+    const {data,error} = await db
+      .from("sales")
+      .select("id,invoice_number,customer_id,sale_date,notes")
+      .order("sale_date",{ascending:false});
+
+    if (error) throw error;
+
+    const select = exitForm.elements.sale_id;
+
+    const previous = preferredId || select.value;
+
+    select.replaceChildren(
+      new Option("انتخاب فاکتور فروش","")
+    );
+
+    data.forEach(row => {
+
+      select.add(new Option(
+        row.invoice_number + " - " +
+        (customers.get(row.customer_id) || ""),
+        row.id
+      ));
+
+    });
+
+    select.value = previous;
+
+    list.replaceChildren();
+
+    if (!data.length) {
+
+      list.textContent =
+        "هنوز فاکتور فروشی ثبت نشده است.";
+
+      return;
+    }
+
+    const table = document.createElement("table");
+
+    table.style.cssText =
+      "width:100%;border-collapse:collapse;white-space:nowrap";
+
+    const head = table.insertRow();
+
+    [
+      "شماره فاکتور",
+      "مشتری",
+      "تاریخ فروش",
+      "توضیحات"
+    ].forEach(label => {
+
+      const th = document.createElement("th");
+
+      th.textContent = label;
+
+      th.style.cssText =
+        "background:#176775;color:white;padding:12px";
+
+      head.appendChild(th);
+    });
+
+    data.forEach(row => {
+
+      const tr = table.insertRow();
+
+      [
+        row.invoice_number,
+        customers.get(row.customer_id) || "—",
+        row.sale_date,
+        row.notes || "—"
+      ].forEach(value => {
+
+        const td = tr.insertCell();
+
+        td.textContent = value;
+
+        td.style.cssText =
+          "padding:12px;border-bottom:1px solid #ddd;text-align:center";
+      });
+
+    });
+
+    list.appendChild(table);
+  }
+
+  async function loadBundles() {
+
+    const {data,error} =
+      await db.rpc("staff_inventory");
+
+    if (error) throw error;
+
+    bundles = (data || []).filter(
+      row => row.status === "موجود"
+    );
+
+    const select = exitForm.elements.bundle_id;
+
+    select.replaceChildren(
+      new Option("انتخاب بندیل موجود","")
+    );
+
+    bundles.forEach(row => {
+
+      const label =
+        row.bundle_number + " | " +
+        row.wood_type + " | " +
+        row.volume_m3 + " m³";
+
+      select.add(new Option(label,row.id));
+
+    });
+
+    exitSave.disabled =
+      !bundles.length ||
+      exitForm.elements.sale_id.options.length <= 1;
+
+    const total = bundles.reduce(
+      (sum,row) => sum + Number(row.volume_m3 || 0),0
+    );
+
+    const stock = document.querySelector(
+      "#adminCards .value"
+    );
+
+    if (stock) {
+      stock.textContent = total.toFixed(3) + " m³";
+    }
+
+    calculateTotal();
+  }
+
+  function calculateTotal() {
+
+    const bundle = bundles.find(
+      row => String(row.id) ===
+        exitForm.elements.bundle_id.value
+    );
+
+    const info = box.querySelector("#selectedBundleInfo");
+
+    const totalBox = box.querySelector("#saleTotal");
+
+    if (!bundle) {
+
+      info.textContent = "";
+      totalBox.textContent = "";
+      return;
+    }
+
+    info.textContent =
+      "نوع چوب: " + bundle.wood_type +
+      " | حجم: " + bundle.volume_m3 + " m³";
+
+    const price = Number(
+      exitForm.elements.sale_price_irr.value || 0
+    );
+
+    const total =
+      Number(bundle.volume_m3) * price;
+
+    totalBox.textContent =
+      "مبلغ کل بندیل: " +
+      total.toLocaleString("fa-IR") + " ریال";
+  }
+
+  exitForm.elements.bundle_id.onchange =
+    calculateTotal;
+
+  exitForm.elements.sale_price_irr.oninput =
+    calculateTotal;
+
+  saleForm.onsubmit = async event => {
+
+    event.preventDefault();
+
+    saleSave.disabled = true;
+
+    saleMessage.textContent =
+      "در حال ثبت فاکتور فروش...";
+
+    try {
+
+      await checkAccess();
+
+      const payload = {
+
+        invoice_number:
+          saleForm.elements.invoice_number.value.trim(),
+
+        customer_id:
+          saleForm.elements.customer_id.value,
+
+        sale_date:
+          saleForm.elements.sale_date.value,
+
+        notes:
+          saleForm.elements.notes.value.trim() || null
+      };
+
+      const {data,error} = await db
+        .from("sales")
+        .insert(payload)
+        .select("id")
+        .single();
+
+      if (error) throw error;
+
+      saleForm.reset();
+
+      saleForm.elements.sale_date.value = today();
+
+      saleMessage.style.color = "green";
+
+      saleMessage.textContent =
+        "فاکتور فروش با موفقیت ثبت شد.";
+
+      try {
+
+        await loadSales(data.id);
+
+        await loadBundles();
+
+      } catch (err) {
+
+        list.textContent =
+          "فاکتور ثبت شد؛ خطا در به‌روزرسانی لیست.";
+      }
+
+    } catch (err) {
+
+      saleMessage.style.color = "red";
+
+      saleMessage.textContent = err.code === "23505"
+        ? "شماره فاکتور تکراری است."
+        : "خطا: " + err.message;
+
+    } finally {
+
+      saleSave.disabled = false;
+    }
+  };
+
+  exitForm.onsubmit = async event => {
+
+    event.preventDefault();
+
+    if (!confirm(
+      "آیا فروش و خروج این بندیل را تأیید می‌کنید؟"
+    )) return;
+
+    exitSave.disabled = true;
+
+    exitMessage.textContent =
+      "در حال ثبت خروج بندیل...";
+
+    try {
+
+      await checkAccess();
+
+      const selectedSale =
+        exitForm.elements.sale_id.value;
+
+      const price =
+        exitForm.elements.sale_price_irr.value;
+
+      const {error} = await db.rpc(
+        "staff_sell_bundle",
+        {
+          p_bundle_id:
+            exitForm.elements.bundle_id.value,
+
+          p_sale_id:
+            selectedSale,
+
+          p_sale_price_irr:
+            price,
+
+          p_exit_date:
+            exitForm.elements.exit_date.value
+        }
+      );
+
+      if (error) throw error;
+
+      exitForm.reset();
+
+      exitForm.elements.sale_id.value = selectedSale;
+
+      exitForm.elements.exit_date.value = today();
+
+      exitMessage.style.color = "green";
+
+      exitMessage.textContent =
+        "فروش ثبت شد و بندیل از موجودی خارج شد.";
+
+      try {
+
+        await loadBundles();
+
+      } catch (err) {
+
+        exitMessage.textContent =
+          "خروج ثبت شد؛ برای به‌روزرسانی لیست صفحه را تازه کنید.";
+
+        return;
+      }
+
+    } catch (err) {
+
+      exitMessage.style.color = "red";
+
+      exitMessage.textContent =
+        "خطا: " + err.message;
+
+      exitSave.disabled = false;
+    }
+  };
+
+  async function openSales() {
+
+    try {
+
+      await checkAccess();
+
+      document.querySelectorAll("main > section")
+        .forEach(section => section.hidden = true);
+
+      box.hidden = false;
+
+      saleMessage.textContent = "";
+      exitMessage.textContent = "";
+
+      saleSave.disabled = true;
+      exitSave.disabled = true;
+
+      box.scrollIntoView({behavior:"smooth"});
+
+      await loadCustomers();
+
+      await loadSales();
+
+      await loadBundles();
+
+    } catch (err) {
+
+      alert("خطا: " + err.message);
+    }
+  }
+
+  btn.onclick = openSales;
+  staffBtn.onclick = openSales;
+
+  db.rpc("is_admin").then(({data,error}) => {
+
+    if (!error && data === false) {
+
+      staffBtn.hidden = false;
+    }
+  });
+
+})();
+</script>
 </body>
 </html>
