@@ -4421,5 +4421,772 @@ inventoryButton.onclick = async function () {
 
 })();
 </script>
+<style>
+
+.mavera-jalali {
+  position: relative;
+  width: 100%;
+  direction: rtl;
+  font-family: Tahoma, sans-serif;
+}
+
+.mavera-date-button {
+  width: 100%;
+  padding: 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: white;
+  color: #183b45;
+  font: inherit;
+  text-align: right;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.mavera-calendar {
+  background: white;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  padding: 12px;
+  margin-top: 6px;
+  box-shadow: 0 5px 20px #00000015;
+  max-width: 340px;
+}
+
+.mavera-calendar[hidden] {
+  display: none !important;
+}
+
+.mavera-calendar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  margin-bottom: 12px;
+}
+
+.mavera-calendar-header select {
+  padding: 6px !important;
+  width: auto !important;
+  font: inherit;
+}
+
+.mavera-calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7,1fr);
+  gap: 4px;
+  text-align: center;
+}
+
+.mavera-calendar-grid button {
+  padding: 8px 2px !important;
+  border: 0;
+  border-radius: 6px;
+  background: #f1f5f9;
+  color: #183b45;
+  font: inherit;
+  cursor: pointer;
+}
+
+.mavera-calendar-grid button:hover {
+  background: #dbeafe;
+}
+
+.mavera-calendar-grid .selected {
+  background: #176775;
+  color: white;
+}
+
+.mavera-calendar-grid .today {
+  outline: 2px solid #176775;
+}
+
+.mavera-calendar-grid button:disabled {
+  opacity: .35;
+  cursor: not-allowed;
+}
+
+.mavera-calendar-footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.mavera-calendar-footer button,
+.mavera-calendar-header button {
+  background: #176775;
+  color: white;
+  border: 0;
+  border-radius: 6px;
+  padding: 8px;
+  cursor: pointer;
+}
+
+</style>
+
+<script>
+(() => {
+
+  const months = [
+    "فروردین",
+    "اردیبهشت",
+    "خرداد",
+    "تیر",
+    "مرداد",
+    "شهریور",
+    "مهر",
+    "آبان",
+    "آذر",
+    "دی",
+    "بهمن",
+    "اسفند"
+  ];
+
+  const persian = new Intl.DateTimeFormat(
+    "en-US-u-ca-persian-nu-latn",
+    {
+      year:"numeric",
+      month:"numeric",
+      day:"numeric",
+      timeZone:"UTC"
+    }
+  );
+
+  const fa = value =>
+    String(value).replace(
+      /\d/g,
+      d => "۰۱۲۳۴۵۶۷۸۹"[Number(d)]
+    );
+
+  function toJalali(value) {
+
+    if (!value) return null;
+
+    const date = new Date(
+      value.slice(0,10) + "T12:00:00Z"
+    );
+
+    if (Number.isNaN(date.getTime())) {
+      return null;
+    }
+
+    const parts = persian.formatToParts(date);
+
+    const get = type =>
+      Number(parts.find(
+        p => p.type === type
+      ).value);
+
+    return {
+      year:get("year"),
+      month:get("month"),
+      day:get("day")
+    };
+  }
+
+  function toGregorian(year,month,day) {
+
+    const start = Date.UTC(
+      year + 621,2,18,12
+    );
+
+    for (let i = 0; i < 370; i++) {
+
+      const date = new Date(
+        start + i * 86400000
+      );
+
+      const iso =
+        date.toISOString().slice(0,10);
+
+      const j = toJalali(iso);
+
+      if (
+        j.year === year &&
+        j.month === month &&
+        j.day === day
+      ) {
+
+        return iso;
+      }
+    }
+
+    return null;
+  }
+
+  function formatJalali(value) {
+
+    const j = toJalali(value);
+
+    if (!j) return value || "";
+
+    return fa(
+      j.year + "/" +
+      String(j.month).padStart(2,"0") + "/" +
+      String(j.day).padStart(2,"0")
+    );
+  }
+
+  function todayISO() {
+
+    const parts = new Intl.DateTimeFormat(
+      "en-GB",
+      {
+        timeZone:"Europe/Istanbul",
+        year:"numeric",
+        month:"2-digit",
+        day:"2-digit"
+      }
+    ).formatToParts(new Date());
+
+    const get = type =>
+      parts.find(
+        p => p.type === type
+      ).value;
+
+    return get("year") + "-" +
+      get("month") + "-" +
+      get("day");
+  }
+
+  function monthDays(year,month) {
+
+    if (month <= 6) return 31;
+
+    if (month <= 11) return 30;
+
+    return toGregorian(year,12,30)
+      ? 30 : 29;
+  }
+
+  const installed = new WeakMap();
+
+  function install(input) {
+
+    if (installed.has(input)) return;
+
+    const wrapper =
+      document.createElement("div");
+
+    wrapper.className = "mavera-jalali";
+
+    const button =
+      document.createElement("button");
+
+    button.type = "button";
+
+    button.className = "mavera-date-button";
+
+    const calendar =
+      document.createElement("div");
+
+    calendar.className = "mavera-calendar";
+
+    calendar.hidden = true;
+
+    input.insertAdjacentElement(
+      "afterend",wrapper
+    );
+
+    wrapper.append(button,calendar);
+
+    input.style.setProperty(
+      "position","absolute","important"
+    );
+
+    input.style.setProperty(
+      "opacity","0","important"
+    );
+
+    input.style.setProperty(
+      "width","1px","important"
+    );
+
+    input.style.setProperty(
+      "height","1px","important"
+    );
+
+    input.style.setProperty(
+      "padding","0","important"
+    );
+
+    input.style.setProperty(
+      "pointer-events","none","important"
+    );
+
+    input.tabIndex = -1;
+
+    let current =
+      toJalali(input.value || todayISO());
+
+    let year = current.year;
+
+    let month = current.month;
+
+    function sync() {
+
+      button.textContent = input.value
+        ? "📅 " + formatJalali(input.value)
+        : "📅 انتخاب تاریخ شمسی";
+
+      button.disabled = input.disabled;
+
+      if (input.disabled) {
+        calendar.hidden = true;
+      }
+    }
+
+    function choose(iso) {
+
+      input.value = iso || "";
+
+      input.dispatchEvent(
+        new Event("input",{bubbles:true})
+      );
+
+      input.dispatchEvent(
+        new Event("change",{bubbles:true})
+      );
+
+      calendar.hidden = true;
+
+      sync();
+    }
+
+    function allowed(iso) {
+
+      if (!iso) return false;
+
+      if (input.min && iso < input.min) {
+        return false;
+      }
+
+      if (input.max && iso > input.max) {
+        return false;
+      }
+
+      return true;
+    }
+
+    function render() {
+
+      calendar.replaceChildren();
+
+      const header =
+        document.createElement("div");
+
+      header.className =
+        "mavera-calendar-header";
+
+      const prev =
+        document.createElement("button");
+
+      prev.type = "button";
+
+      prev.textContent = "❯";
+
+      prev.onclick = () => {
+
+        month--;
+
+        if (month < 1) {
+          month = 12;
+          year--;
+        }
+
+        render();
+      };
+
+      const next =
+        document.createElement("button");
+
+      next.type = "button";
+
+      next.textContent = "❮";
+
+      next.onclick = () => {
+
+        month++;
+
+        if (month > 12) {
+          month = 1;
+          year++;
+        }
+
+        render();
+      };
+
+      const monthSelect =
+        document.createElement("select");
+
+      months.forEach((name,i) => {
+
+        monthSelect.add(
+          new Option(name,i+1)
+        );
+      });
+
+      monthSelect.value = month;
+
+      monthSelect.onchange = () => {
+
+        month = Number(monthSelect.value);
+
+        render();
+      };
+
+      const yearSelect =
+        document.createElement("select");
+
+      const nowYear =
+        toJalali(todayISO()).year;
+
+      for (
+        let y = Math.min(1300,year);
+        y <= Math.max(nowYear+30,year);
+        y++
+      ) {
+
+        yearSelect.add(
+          new Option(fa(y),y)
+        );
+      }
+
+      yearSelect.value = year;
+
+      yearSelect.onchange = () => {
+
+        year = Number(yearSelect.value);
+
+        render();
+      };
+
+      header.append(
+        prev,monthSelect,yearSelect,next
+      );
+
+      calendar.appendChild(header);
+
+      const grid =
+        document.createElement("div");
+
+      grid.className =
+        "mavera-calendar-grid";
+
+      [
+        "ش","ی","د","س","چ","پ","ج"
+      ].forEach(day => {
+
+        const label =
+          document.createElement("strong");
+
+        label.textContent = day;
+
+        grid.appendChild(label);
+      });
+
+      const first =
+        toGregorian(year,month,1);
+
+      if (!first) return;
+
+      const weekday = new Date(
+        first + "T12:00:00Z"
+      ).getUTCDay();
+
+      const offset = (weekday+1)%7;
+
+      for (let i=0;i<offset;i++) {
+
+        grid.appendChild(
+          document.createElement("span")
+        );
+      }
+
+      const total = monthDays(year,month);
+
+      const firstTime = Date.parse(
+        first + "T12:00:00Z"
+      );
+
+      for (let d=1;d<=total;d++) {
+
+        const iso = new Date(
+          firstTime + (d-1)*86400000
+        ).toISOString().slice(0,10);
+
+        const day =
+          document.createElement("button");
+
+        day.type = "button";
+
+        day.textContent = fa(d);
+
+        day.disabled = !allowed(iso);
+
+        if (iso === input.value) {
+
+          day.classList.add("selected");
+        }
+
+        if (iso === todayISO()) {
+
+          day.classList.add("today");
+        }
+
+        day.onclick = () => choose(iso);
+
+        grid.appendChild(day);
+      }
+
+      calendar.appendChild(grid);
+
+      const footer =
+        document.createElement("div");
+
+      footer.className =
+        "mavera-calendar-footer";
+
+      const today =
+        document.createElement("button");
+
+      today.type = "button";
+
+      today.textContent = "امروز";
+
+      today.disabled = !allowed(todayISO());
+
+      today.onclick = () => {
+
+        choose(todayISO());
+      };
+
+      const clear =
+        document.createElement("button");
+
+      clear.type = "button";
+
+      clear.textContent = "پاک کردن";
+
+      clear.onclick = () => choose("");
+
+      const close =
+        document.createElement("button");
+
+      close.type = "button";
+
+      close.textContent = "بستن";
+
+      close.onclick = () => {
+
+        calendar.hidden = true;
+      };
+
+      footer.append(today,clear,close);
+
+      calendar.appendChild(footer);
+    }
+
+    button.onclick = () => {
+
+      const opening = calendar.hidden;
+
+      document.querySelectorAll(
+        ".mavera-calendar"
+      ).forEach(el => {
+
+        el.hidden = true;
+      });
+
+      if (opening) {
+
+        current = toJalali(
+          input.value || todayISO()
+        );
+
+        year = current.year;
+
+        month = current.month;
+
+        render();
+
+        calendar.hidden = false;
+      }
+    };
+
+    input.addEventListener("change",sync);
+
+    input.addEventListener("input",sync);
+
+    input.addEventListener(
+      "invalid",() => {
+
+        button.focus();
+
+        if (calendar.hidden) {
+          button.click();
+        }
+      }
+    );
+
+    installed.set(input,sync);
+
+    sync();
+  }
+
+  function convertText(element) {
+
+    if (element.closest(
+      ".mavera-jalali,pre,code,script,style"
+    )) return;
+
+    const value =
+      element.textContent.trim();
+
+    if (
+      /^\d{4}-\d{2}-\d{2}$/.test(value)
+    ) {
+
+      element.textContent =
+        formatJalali(value);
+    }
+  }
+
+  function updatePanel() {
+
+    document.querySelectorAll(
+      'main input[type="date"]'
+    ).forEach(input => {
+
+      install(input);
+
+      installed.get(input)();
+    });
+
+    document.querySelectorAll(
+      "main td"
+    ).forEach(convertText);
+
+    document.querySelectorAll(
+      "main select option"
+    ).forEach(option => {
+
+      if (option.closest(
+        ".mavera-jalali"
+      )) return;
+
+      const text = option.textContent;
+
+      const converted = text.replace(
+        /\b\d{4}-\d{2}-\d{2}\b/g,
+        date => formatJalali(date)
+      );
+
+      if (converted !== text) {
+
+        option.textContent = converted;
+      }
+    });
+  }
+
+  let scheduled = false;
+
+  function scheduleUpdate() {
+
+    if (scheduled) return;
+
+    scheduled = true;
+
+    requestAnimationFrame(() => {
+
+      scheduled = false;
+
+      updatePanel();
+    });
+  }
+
+  const main =
+    document.querySelector("main");
+
+  const observer =
+    new MutationObserver(records => {
+
+      const relevant = records.some(
+        record => {
+
+          const el =
+            record.target.nodeType === 1
+              ? record.target
+              : record.target.parentElement;
+
+          return el &&
+            !el.closest(".mavera-jalali");
+        }
+      );
+
+      if (relevant) scheduleUpdate();
+    });
+
+  observer.observe(main,{
+    childList:true,
+    subtree:true,
+    characterData:true,
+    attributes:true,
+    attributeFilter:[
+      "hidden","disabled","value"
+    ]
+  });
+
+  main.addEventListener(
+    "click",scheduleUpdate
+  );
+
+  main.addEventListener(
+    "change",scheduleUpdate
+  );
+
+  main.addEventListener(
+    "reset",() => {
+
+      setTimeout(updatePanel,0);
+    }
+  );
+
+  document.addEventListener(
+    "click",event => {
+
+      if (!event.target.closest(
+        ".mavera-jalali"
+      )) {
+
+        document.querySelectorAll(
+          ".mavera-calendar"
+        ).forEach(el => {
+
+          el.hidden = true;
+        });
+      }
+    }
+  );
+
+  setInterval(() => {
+
+    document.querySelectorAll(
+      'main input[type="date"]'
+    ).forEach(input => {
+
+      if (installed.has(input)) {
+
+        installed.get(input)();
+      }
+    });
+
+  },1000);
+
+  updatePanel();
+
+})();
+</script>
 </body>
 </html>
