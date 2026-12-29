@@ -5186,5 +5186,143 @@ inventoryButton.onclick = async function () {
 
 })();
 </script>
+<script>
+(function () {
+
+    const card = document.querySelector(
+        "#adminCards .card"
+    );
+
+    if (!card) return;
+
+    const box = document.createElement("div");
+
+    box.style.cssText = `
+        margin-top:15px;
+        padding-top:10px;
+        border-top:1px solid #d6c9ad;
+        font-size:14px;
+        line-height:2.3;
+    `;
+
+    card.appendChild(box);
+
+    let loading = false;
+
+    async function updateWoodStock() {
+
+        if (loading) return;
+
+        loading = true;
+
+        try {
+
+            const { data: admin } =
+                await db.rpc("is_admin");
+
+            if (admin !== true) return;
+
+            const totals = new Map([
+                ["راش", 0],
+                ["بلوط", 0],
+                ["کاج", 0],
+                ["توسکا", 0]
+            ]);
+
+            let total = 0;
+            let offset = 0;
+
+            while (true) {
+
+                const { data, error } = await db
+                    .rpc("staff_inventory")
+                    .order("id")
+                    .range(offset, offset + 499);
+
+                if (error) throw error;
+
+                for (const row of data || []) {
+
+                    if (row.status !== "موجود")
+                        continue;
+
+                    const type =
+                        String(row.wood_type || "سایر").trim()
+                        || "سایر";
+
+                    const volume =
+                        Number(row.volume_m3) || 0;
+
+                    totals.set(
+                        type,
+                        (totals.get(type) || 0) + volume
+                    );
+
+                    total += volume;
+                }
+
+                if (!data || data.length < 500)
+                    break;
+
+                offset += 500;
+            }
+
+            box.replaceChildren();
+
+            for (const [type, volume] of totals) {
+
+                const line = document.createElement("div");
+
+                line.style.cssText = `
+                    display:flex;
+                    justify-content:space-between;
+                    align-items:center;
+                    gap:10px;
+                    border-bottom:1px solid #e5e7eb;
+                `;
+
+                const name = document.createElement("strong");
+                name.textContent = type;
+
+                const amount = document.createElement("span");
+
+                amount.dir = "ltr";
+
+                amount.textContent =
+                    volume.toFixed(3) + " m³";
+
+                line.append(name, amount);
+                box.appendChild(line);
+            }
+
+            const value = card.querySelector(".value");
+
+            if (value) {
+                value.textContent =
+                    total.toFixed(3) + " m³";
+            }
+
+        } catch (error) {
+
+            box.textContent =
+                "خطا در دریافت تفکیک موجودی";
+
+            console.error(error);
+
+        } finally {
+
+            loading = false;
+
+        }
+    }
+
+    updateWoodStock();
+
+    setInterval(updateWoodStock, 15000);
+
+    window.addEventListener("focus", updateWoodStock);
+
+})();
+</script>
 </body>
 </html>
