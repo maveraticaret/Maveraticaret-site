@@ -5330,5 +5330,176 @@ inventoryButton.onclick = async function () {
 
 })();
 </script>
+<script>
+(() => {
+  const card = document.querySelector("#adminCards .card");
+  if (!card) return;
+
+  card.style.cursor = "pointer";
+  card.tabIndex = 0;
+  card.setAttribute("role", "button");
+
+  const hint = document.createElement("div");
+  hint.textContent = "مشاهده جزئیات موجودی ▼";
+  hint.style.cssText =
+    "font-size:12px;color:#176775;margin-top:12px;";
+  card.appendChild(hint);
+
+  const modal = document.createElement("dialog");
+  modal.style.cssText = `
+    width:90%;
+    max-width:850px;
+    border:0;
+    border-radius:15px;
+    padding:25px;
+    direction:rtl;
+    color:#183b45;
+    box-shadow:0 10px 50px #0005;
+  `;
+
+  modal.innerHTML = `
+    <h2>موجودی تفکیکی انبار</h2>
+    <p>حجم چوب بر حسب متر مکعب</p>
+    <div class="stockDetails"
+         style="overflow:auto"></div>
+    <button type="button"
+      style="background:#176775;color:white;
+      padding:12px 30px;border:0;
+      border-radius:8px;margin-top:20px;
+      cursor:pointer;">
+      بستن
+    </button>
+  `;
+
+  document.body.appendChild(modal);
+
+  modal.querySelector("button").onclick =
+    () => modal.close();
+
+  const details =
+    modal.querySelector(".stockDetails");
+
+  async function showStock() {
+    if (modal.open) return;
+
+    details.textContent = "در حال دریافت موجودی...";
+    modal.showModal();
+
+    try {
+      const access = await db.rpc("is_admin");
+
+      if (access.error || access.data !== true)
+        throw new Error("دسترسی مجاز نیست");
+
+      const totals = new Map(
+        ["راش", "بلوط", "کاج", "توسکا"]
+        .map(type => [type, [0, 0, 0]])
+      );
+
+      let offset = 0;
+
+      while (true) {
+        const { data, error } = await db
+          .from("bundles")
+          .select("id,wood_type,moisture_status,volume_m3")
+          .is("sale_id", null)
+          .is("exit_date", null)
+          .order("id")
+          .range(offset, offset + 499);
+
+        if (error) throw error;
+
+        for (const row of data || []) {
+          const type =
+            String(row.wood_type || "سایر").trim();
+
+          if (!totals.has(type))
+            totals.set(type, [0, 0, 0]);
+
+          const values = totals.get(type);
+
+          const index =
+            row.moisture_status === "خشک" ? 0 :
+            row.moisture_status === "خیس" ? 1 : 2;
+
+          values[index] +=
+            Number(row.volume_m3) || 0;
+        }
+
+        if (!data || data.length < 500) break;
+        offset += 500;
+      }
+
+      const table = document.createElement("table");
+
+      table.style.cssText =
+        "width:100%;border-collapse:collapse;text-align:center;";
+
+      function addRow(values, header = false) {
+        const tr = document.createElement("tr");
+
+        if (header) {
+          tr.style.background = "#176775";
+          tr.style.color = "white";
+        }
+
+        values.forEach(value => {
+          const cell = document.createElement(
+            header ? "th" : "td"
+          );
+
+          cell.textContent = value;
+          cell.style.cssText =
+            "padding:12px;border:1px solid #ddd;";
+
+          tr.appendChild(cell);
+        });
+
+        table.appendChild(tr);
+      }
+
+      addRow([
+        "نوع چوب",
+        "خشک",
+        "خیس",
+        "نامشخص",
+        "جمع"
+      ], true);
+
+      const grand = [0, 0, 0];
+
+      for (const [type, values] of totals) {
+        values.forEach((v, i) => grand[i] += v);
+
+        addRow([
+          type,
+          ...values.map(v => v.toFixed(3)),
+          values.reduce((a,b) => a+b, 0).toFixed(3)
+        ]);
+      }
+
+      addRow([
+        "مجموع انبار",
+        ...grand.map(v => v.toFixed(3)),
+        grand.reduce((a,b) => a+b, 0).toFixed(3)
+      ], true);
+
+      details.replaceChildren(table);
+
+    } catch (error) {
+      details.textContent = "خطا: " + error.message;
+    }
+  }
+
+  card.addEventListener("click", showStock);
+
+  card.addEventListener("keydown", event => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      showStock();
+    }
+  });
+})();
+</script>
 </body>
 </html>
