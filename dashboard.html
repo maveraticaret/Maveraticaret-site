@@ -5501,5 +5501,332 @@ inventoryButton.onclick = async function () {
   });
 })();
 </script>
+<script>
+(() => {
+  const fields = [
+    ["bundle_number", "شماره بندیل", "text", true],
+    ["wood_type", "نوع چوب", "text", true],
+    ["moisture_status", "وضعیت رطوبت", "select", true],
+    ["thickness_mm", "ضخامت (میلی‌متر)", "number", true],
+    ["width_mm", "عرض (میلی‌متر)", "number"],
+    ["length_mm", "طول (میلی‌متر)", "number"],
+    ["grade", "درجه کیفی", "text"],
+    ["quantity", "تعداد", "number"],
+    ["volume_m3", "حجم متر مکعب", "number", true],
+    ["purchase_price_usd", "قیمت خرید دلاری", "number"],
+    ["country_of_origin", "کشور مبدأ", "text"],
+    ["entry_date", "تاریخ ورود (میلادی)", "date", true],
+    ["notes", "توضیحات", "textarea"]
+  ];
+
+  const modal = document.createElement("dialog");
+
+  modal.style.cssText = `
+    width:90%;
+    max-width:650px;
+    max-height:85vh;
+    border:0;
+    border-radius:15px;
+    padding:25px;
+    direction:rtl;
+    color:#183b45;
+    overflow:auto;
+  `;
+
+  modal.innerHTML = `
+    <h2>ویرایش بندیل</h2>
+    <form style="display:grid;gap:10px"></form>
+    <p class="editMessage"></p>
+  `;
+
+  document.body.appendChild(modal);
+
+  const form = modal.querySelector("form");
+  const message = modal.querySelector(".editMessage");
+
+  let currentId = null;
+
+  fields.forEach(([name, label, type, required]) => {
+    const title = document.createElement("label");
+    title.textContent = label;
+
+    let input;
+
+    if (type === "select") {
+      input = document.createElement("select");
+      input.innerHTML = `
+        <option value="">انتخاب وضعیت چوب</option>
+        <option value="خشک">خشک</option>
+        <option value="خیس">خیس</option>
+      `;
+    } else if (type === "textarea") {
+      input = document.createElement("textarea");
+    } else {
+      input = document.createElement("input");
+      input.type = type;
+    }
+
+    input.name = name;
+    input.required = !!required;
+
+    if (type === "number") {
+      input.step = name === "quantity" ? "1" : "any";
+      input.min = "0";
+
+      if (name === "thickness_mm" ||
+          name === "volume_m3") {
+        input.min = "0.000001";
+      }
+    }
+
+    input.style.cssText = `
+      width:100%;
+      padding:10px;
+      border:1px solid #ccc;
+      border-radius:7px;
+      box-sizing:border-box;
+    `;
+
+    form.append(title, input);
+  });
+
+  const save = document.createElement("button");
+  save.type = "submit";
+  save.textContent = "ذخیره تغییرات";
+  save.style.cssText =
+    "background:#176775;color:white;padding:12px;border:0;border-radius:8px;cursor:pointer;";
+
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.textContent = "انصراف";
+  cancel.style.cssText =
+    "padding:10px;border:0;border-radius:8px;cursor:pointer;";
+
+  cancel.onclick = () => modal.close();
+
+  form.append(save, cancel);
+
+  async function openEditor(number) {
+    try {
+      const access = await db.rpc("is_admin");
+
+      if (access.error || access.data !== true)
+        throw new Error("دسترسی مجاز نیست");
+
+      const { data, error } = await db
+        .from("bundles")
+        .select("*")
+        .eq("bundle_number", number)
+        .is("sale_id", null)
+        .is("exit_date", null)
+        .limit(2);
+
+      if (error) throw error;
+
+      if (!data || data.length !== 1)
+        throw new Error(
+          "بندیل موجود نیست یا شماره آن تکراری است"
+        );
+
+      const row = data[0];
+
+      currentId = row.id;
+
+      fields.forEach(([name]) => {
+        form.elements[name].value = row[name] ?? "";
+      });
+
+      message.textContent = "";
+      modal.showModal();
+
+    } catch (error) {
+      alert(error.message);
+    }
+  }
+
+  form.onsubmit = async event => {
+    event.preventDefault();
+
+    if (!currentId) return;
+
+    save.disabled = true;
+    cancel.disabled = true;
+
+    message.textContent = "در حال ذخیره تغییرات...";
+
+    try {
+      const access = await db.rpc("is_admin");
+
+      if (access.error || access.data !== true)
+        throw new Error("دسترسی مجاز نیست");
+
+      const payload = {};
+
+      fields.forEach(([name, label, type]) => {
+        const value = form.elements[name].value.trim();
+
+        payload[name] = value === ""
+          ? null
+          : type === "number"
+            ? Number(value)
+            : value;
+      });
+
+      const { data, error } = await db
+        .from("bundles")
+        .update(payload)
+        .eq("id", currentId)
+        .is("sale_id", null)
+        .is("exit_date", null)
+        .select("id")
+        .single();
+
+      if (error) throw error;
+      if (!data) throw new Error("تغییرات ذخیره نشد");
+
+      modal.close();
+      alert("تغییرات بندیل با موفقیت ذخیره شد");
+      location.reload();
+
+    } catch (error) {
+      message.style.color = "red";
+      message.textContent = "خطا: " + error.message;
+    } finally {
+      save.disabled = false;
+      cancel.disabled = false;
+    }
+  };
+
+  let busy = false;
+
+  async function installEditButtons() {
+    if (busy) return;
+    busy = true;
+
+    try {
+      const access = await db.rpc("is_admin");
+
+      if (access.error || access.data !== true) return;
+
+      const tables = document.querySelectorAll("main table");
+
+      for (const table of tables) {
+        const section = table.closest("section");
+
+        if (!section ||
+            !section.textContent.includes(
+              "لیست بندیل‌های ثبت"
+            )) continue;
+
+        const header = table.rows[0];
+        if (!header) continue;
+
+        const headers = Array.from(header.cells);
+
+        const numberIndex = headers.findIndex(cell =>
+          cell.textContent.trim() === "شماره بندیل"
+        );
+
+        const statusIndex = headers.findIndex(cell =>
+          cell.textContent.trim() === "وضعیت"
+        );
+
+        if (numberIndex < 0 || statusIndex < 0) continue;
+
+        if (!header.querySelector(".moistureHeader")) {
+          const th = document.createElement("th");
+          th.className = "moistureHeader";
+          th.textContent = "رطوبت";
+          header.appendChild(th);
+
+          const action = document.createElement("th");
+          action.textContent = "عملیات";
+          header.appendChild(action);
+        }
+
+        for (const row of Array.from(table.rows).slice(1)) {
+          if (row.querySelector(".bundleEditCell")) continue;
+          if (row.cells.length < headers.length - 
+              (headers.some(c => c.className === "moistureHeader") ? 2 : 0))
+            continue;
+
+          const number =
+            row.cells[numberIndex]?.textContent.trim();
+
+          const status =
+            row.cells[statusIndex]?.textContent.trim();
+
+          if (!number) continue;
+
+          const moisture = row.insertCell();
+          moisture.textContent = "—";
+
+          const action = row.insertCell();
+          action.className = "bundleEditCell";
+
+          if (status === "موجود") {
+            const button = document.createElement("button");
+
+            button.type = "button";
+            button.textContent = "✏️ ویرایش";
+
+            button.style.cssText = `
+              background:#176775;
+              color:white;
+              border:0;
+              padding:7px 12px;
+              border-radius:6px;
+              cursor:pointer;
+              white-space:nowrap;
+            `;
+
+            button.onclick = () => openEditor(number);
+            action.appendChild(button);
+          } else {
+            action.textContent = "—";
+          }
+
+          const { data, error } = await db
+            .from("bundles")
+            .select("moisture_status")
+            .eq("bundle_number", number)
+            .limit(2);
+
+          if (error) {
+            moisture.textContent = "خطا";
+          } else if (data && data.length === 1) {
+            moisture.textContent =
+              data[0].moisture_status || "نامشخص";
+          } else {
+            moisture.textContent = "نامشخص";
+          }
+        }
+      }
+
+    } catch (error) {
+      console.error(error);
+    } finally {
+      busy = false;
+    }
+  }
+
+  installEditButtons();
+
+  setInterval(() => {
+    const rows = document.querySelectorAll("main table tr");
+    if (Array.from(rows).some(row =>
+      row.querySelector("td") &&
+      !row.querySelector(".bundleEditCell") &&
+      row.closest("section")?.textContent.includes(
+        "لیست بندیل‌های ثبت"
+      )
+    )) {
+      installEditButtons();
+    }
+  }, 2000);
+
+})();
+</script>
 </body>
 </html>
+
