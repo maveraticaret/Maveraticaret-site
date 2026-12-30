@@ -924,7 +924,12 @@ inventoryButton.onclick = async function () {
     <option value="بلوط">
     <option value="کاج">
     <option value="توسکا">
-</datalist>
+</datalist><label>وضعیت رطوبت چوب *</label>
+<select name="moisture_status" required>
+  <option value="">انتخاب وضعیت چوب</option>
+  <option value="خشک">خشک</option>
+  <option value="خیس">خیس</option>
+</select>
 
       <label>ضخامت (میلی‌متر) *</label>
       <input name="thickness_mm" type="number"
@@ -1156,6 +1161,7 @@ inventoryButton.onclick = async function () {
         purchase_id: text("purchase_id"),
         bundle_number: text("bundle_number"),
         wood_type: text("wood_type"),
+        moisture_status: text("moisture_status"),
         thickness_mm: num("thickness_mm"),
         width_mm: num("width_mm"),
         length_mm: num("length_mm"),
